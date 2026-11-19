@@ -143,6 +143,8 @@ int main() {
     ut::expect(r == poly::polynomial_t{4.0, 0.0, 2.0});
     ut::expect(t3(inner)(0.25) == t3(inner(0.25)));
     ut::expect(p(t2)(0.25) == p(t2(0.25)));
+    ut::expect(poly::prepare(poly::automatic, p,
+                             poly::for_argument<decltype(inner)>)(inner) == r);
   };
 
   ut::test("leading_zero_storage_and_degree_zero_substitution") = [] {

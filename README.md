@@ -263,7 +263,7 @@ Automatic dispatch is inspectable without reaching into implementation detail:
 `poly::selected_algorithm_t<P, X>` names the default point-evaluation strategy
 (latency for scalar shapes, throughput for packed value shapes), and
 `poly::selected_algorithm_t_for<Profile, P, X>` includes an explicit target
-profile.
+profile. Prepare for a particular scalar argument using `poly::for_argument<X>`.
 For same-type contiguous batch evaluation, `poly::selected_batch_t<P, X>` and
 `poly::selected_batch_t_for<Profile, P, X>` additionally expose
 `algorithm_type`, `argument_type`, `target_profile`, `lanes`, and `unroll`;

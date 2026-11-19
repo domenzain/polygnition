@@ -4,6 +4,7 @@
 #include <complex>
 #include <limits>
 #include <polygnition/knuth_eve.hpp>
+#include <polygnition/prepared.hpp>
 #include <span>
 #include <type_traits>
 
@@ -72,7 +73,10 @@ void check_complex_knuth_grid(P const &p) {
   }
 }
 
+using safe_static_quartic =
+    decltype(poly::literal<1.0, 2.0, 3.0, 4.0, 5.0>());
 using runtime_quartic = poly::polynomial_t<double, 4>;
+using runtime_degree20 = poly::polynomial_t<double, 20>;
 using runtime_quadratic = poly::polynomial_t<double, 2>;
 
 static_assert(poly::detail::coefficient_liftable_to<
@@ -126,6 +130,13 @@ int main() {
     constexpr auto eve_source = poly::literal<2.0, 3.0, 4.0, -7.0, -70.0, -29.0>();
     constexpr auto eve_pre = poly::preprocess_knuth_eve(eve_source,
                                                         std::array{5.0, -7.0});
+    constexpr auto motzkin_selected = poly::prepare(poly::automatic, motzkin_pre);
+    constexpr auto eve_selected = poly::prepare(poly::automatic, eve_pre);
+    static_assert(std::is_same_v<decltype(motzkin_selected.algorithm),
+                                 poly::algorithm::motzkin_t>);
+    static_assert(std::is_same_v<decltype(eve_selected.algorithm),
+                                 poly::algorithm::knuth_eve_t>);
+
     for (auto const x : std::array{-0.5, 0.25, 1.0}) {
       ut::expect(ut::approx(poly::evaluate(poly::automatic, motzkin_pre, x),
                             poly::evaluate(poly::horner, quartic, x), 1e-12));
@@ -143,4 +154,22 @@ int main() {
         0.03125, -0.125, 0.25, -0.5, 1.0, -1.5, 2.0, -2.5, 3.0});
   };
 
+  ut::test("selection_prepare_resolves_to_the_selected_strategy") = [] {
+    constexpr auto static_prepared = poly::prepare(poly::automatic,
+                                                   safe_static_quartic{});
+    constexpr auto wide_prepared = poly::prepare(poly::automatic,
+                                                 runtime_degree20{});
+
+    static_assert(std::is_same_v<decltype(static_prepared.algorithm),
+                                 poly::algorithm::motzkin_t>);
+    static_assert(std::is_same_v<
+                  std::remove_cvref_t<decltype(static_prepared.representation)>,
+                  poly::motzkin_preprocessed_t<double>>);
+    static_assert(std::is_same_v<decltype(wide_prepared.algorithm),
+                                 poly::algorithm::dorn_t<4>>);
+    ut::expect(ut::approx(static_prepared(0.25),
+                          poly::evaluate(poly::automatic,
+                                         safe_static_quartic{}, 0.25),
+                          1e-12));
+  };
 }

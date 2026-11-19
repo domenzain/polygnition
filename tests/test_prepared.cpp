@@ -60,6 +60,9 @@ namespace {
 using quadratic = poly::polynomial_t<double, 2>;
 using quartic = poly::polynomial_t<double, 4>;
 using quintic = poly::polynomial_t<double, 5>;
+using generic_tuned =
+    poly::algorithm::tuned_t<polygnition::target::profile::generic>;
+
 template <typename P>
 concept can_borrow_temporary = requires { poly::borrow(poly::horner, P{}); };
 
@@ -90,6 +93,11 @@ concept can_bound_source = requires(Algorithm algorithm, P const &p) {
   poly::error_bound(algorithm, p, 1.0);
 };
 
+template <typename Context>
+concept can_prepare_quintic_for = requires(quintic p, Context context) {
+  poly::prepare(generic_tuned{}, p, context);
+};
+
 static_assert(!can_borrow_temporary<quadratic>);
 static_assert(!can_make_borrowed_temporary<quadratic>);
 static_assert(!can_make_borrowed_xvalue<quadratic>);
@@ -107,6 +115,8 @@ static_assert(can_prepare<poly::algorithm::motzkin_t, quartic>);
 static_assert(!can_prepare<poly::algorithm::motzkin_t, quadratic>);
 static_assert(!can_bound_source<polygnition::test::one_way_algorithm,
                                 quadratic>);
+static_assert(can_prepare_quintic_for<
+              poly::evaluation_context<polygnition::lanes<double, 4>>>);
 constexpr auto static_quadratic = poly::literal<1.0, -2.0, 3.0>();
 constexpr auto static_bound = poly::bind(poly::automatic, static_quadratic);
 constexpr auto static_prepared = poly::prepare(poly::horner, static_quadratic);
@@ -127,6 +137,12 @@ void expect_pointwise_map(Evaluator const &evaluator,
 } // namespace
 
 int main() {
+  constexpr auto selected = poly::prepare(generic_tuned{}, static_quadratic);
+  constexpr auto explicit_point = poly::prepare(
+      generic_tuned{}, static_quadratic, poly::for_argument<double>);
+  static_assert(std::same_as<decltype(selected), decltype(explicit_point)>);
+  static_assert(selected(0.25) == static_quadratic(0.25));
+
   ut::test("storage is independent of evaluator semantics") = [] {
     auto p = quadratic{1.0, -2.0, 3.0};
     auto const owned = poly::bind(poly::horner, p);

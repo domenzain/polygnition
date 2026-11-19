@@ -5,6 +5,16 @@
 
 namespace polygnition::polynomial {
 namespace detail {
+template <typename P>
+using default_selection_argument_t =
+    typename selection_subject_traits<std::remove_cvref_t<P>>::coefficient_type;
+
+template <target::profile Profile, evaluation_intent Intent, typename P,
+          typename Var>
+concept selector_can_prepare_for =
+    selectable_evaluation_arguments_for<algorithm::tuned_t<Profile>, P, Var> &&
+    (selectable_algorithm_choice_available<Profile, Intent, P, Var>());
+
 template <typename Evaluator, typename... Args>
   requires requires(Evaluator evaluator, Args &&...args) {
     evaluator(std::forward<Args>(args)...);
@@ -165,6 +175,28 @@ template <typename Algorithm, typename P>
 [[nodiscard]] constexpr auto prepare(Algorithm algorithm,
                                      std::reference_wrapper<P> p) {
   return prepare(algorithm, borrowed(static_cast<P const &>(p.get())));
+}
+
+template <target::profile Profile, typename P, typename Var,
+          evaluation_intent Intent>
+  requires(Intent == evaluation_intent::latency) &&
+          detail::selector_can_prepare_for<Profile, Intent, P, Var>
+[[nodiscard]] constexpr auto prepare(algorithm::tuned_t<Profile>, P &&p,
+                                     evaluation_context<Var, Intent>) {
+  constexpr auto selected =
+      detail::select_algorithm_for<Profile, Intent, P, Var>();
+  return prepare(selected, std::forward<P>(p));
+}
+
+template <target::profile Profile, typename P>
+  requires requires {
+    typename detail::default_selection_argument_t<P>;
+  } && detail::selector_can_prepare_for<Profile, evaluation_intent::latency, P,
+                                        detail::default_selection_argument_t<P>>
+[[nodiscard]] constexpr auto prepare(algorithm::tuned_t<Profile>, P &&p) {
+  using argument_t = detail::default_selection_argument_t<P>;
+  return prepare(tuned<Profile>, std::forward<P>(p),
+                 evaluation_context<argument_t, evaluation_intent::latency>{});
 }
 
 template <typename Algorithm, typename P>
