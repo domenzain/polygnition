@@ -16,6 +16,22 @@ namespace dev = polygnition::dev;
 namespace ut = boost::ut;
 
 namespace polygnition::test {
+struct sentinel_algorithm {};
+struct scalar_only_algorithm {};
+// This callable returns a scalar for any point argument.
+struct constant_strategy {
+  template <typename P, typename X>
+  friend constexpr auto tag_invoke(poly::evaluate_t, constant_strategy,
+                                   P const &, X const &) {
+    if constexpr (polygnition::split_complex_like<X>)
+      return polygnition::split_complex<double>{7., -3.};
+    else
+      return 7.;
+  }
+};
+struct counting_prepare_algorithm {};
+inline int prepare_count = 0;
+
 struct profile_sensitive_coefficient {
   double fallback{};
 
@@ -97,6 +113,21 @@ struct read_only_line : poly::polynomial_t<double, 1> {
   read_only_line(read_only_line const &) = delete;
 };
 
+template <typename P, typename X>
+[[nodiscard]] constexpr auto tag_invoke(polygnition::polynomial::evaluate_t,
+                                        sentinel_algorithm, P const &p,
+                                        X const &x) {
+  return polygnition::polynomial::evaluate(polygnition::polynomial::horner, p,
+                                           x) + 1.0;
+}
+
+template <typename P>
+[[nodiscard]] constexpr auto tag_invoke(polygnition::polynomial::evaluate_t,
+                                        scalar_only_algorithm, P const &p,
+                                        double x) {
+  return polygnition::polynomial::evaluate(polygnition::polynomial::horner, p,
+                                           x) + 2.0;
+}
 } // namespace polygnition::test
 
 namespace polygnition::polynomial {
@@ -129,6 +160,27 @@ template <> struct polynomial_subject_traits<polygnition::test::static_quartic>
 template <> struct polynomial_subject_traits<polygnition::test::read_only_line>
     : polynomial_subject_defaults<double, 1, storage_category::runtime> {};
 
+template <> struct evaluation_scheme<polygnition::test::counting_prepare_algorithm> {
+  using scheme_marker = void;
+
+  template <typename P>
+    requires detail::coefficient_polynomial_subject<std::remove_cvref_t<P>>
+  [[nodiscard]] static constexpr decltype(auto)
+  prepare(polygnition::test::counting_prepare_algorithm, P &&p) {
+    ++polygnition::test::prepare_count;
+    return std::forward<P>(p);
+  }
+
+  template <typename P, typename Var>
+  using compute_type =
+      detail::coefficient_embedding_t<detail::polynomial_coefficient_t<P>, Var>;
+
+  template <typename Compute, typename P, typename Var>
+    requires detail::horner_evaluable_at<P, Var>
+  [[nodiscard]] static constexpr auto eval(P const &p, Var const &x) {
+    return evaluation_scheme<algorithm::horner_t>::template eval<Compute>(p, x);
+  }
+};
 } // namespace polygnition::polynomial
 
 namespace {
@@ -158,6 +210,46 @@ static_assert(poly::evaluate(poly::automatic, static_view, 2.) == 20.);
 constexpr polygnition::test::read_only_line line_view{};
 static_assert(poly::differentiate(line_view) == poly::literal<3.>());
 static_assert(-line_view == poly::literal<-3., -1.>());
+
+using batch_contract_poly = decltype(poly::literal<1.0, -2.0, 3.0>());
+using batch_input = std::array<double, 3>;
+using batch_output = std::array<double, 3>;
+
+template <typename Out>
+concept can_batch_evaluate_to = requires(batch_contract_poly p,
+                                         batch_input const xs, Out &&out) {
+  poly::evaluate(poly::horner, p, xs, std::forward<Out>(out));
+};
+
+template <typename Out>
+concept can_batch_evaluate_span_to =
+    requires(batch_contract_poly p, batch_input const xs, Out &&out) {
+      poly::evaluate(poly::horner, p,
+                     std::span<double const>{xs.data(), xs.size()},
+                     std::forward<Out>(out));
+    };
+
+template <typename Out>
+concept can_descriptor_batch_evaluate_to =
+    requires(batch_contract_poly p, batch_input const xs, Out &&out) {
+      poly::evaluate(poly::automatic, p, poly::batch_input(xs),
+                     poly::batch_output(std::forward<Out>(out)));
+    };
+
+template <typename Out>
+concept can_descriptor_batch_evaluate_span_to =
+    requires(batch_contract_poly p, batch_input const xs, Out &&out) {
+      poly::evaluate(poly::automatic, p,
+                     poly::batch_input(
+                         std::span<double const>{xs.data(), xs.size()}),
+                     poly::batch_output(std::forward<Out>(out)));
+    };
+
+template <typename X>
+concept can_scalar_only_evaluate_with =
+    requires(batch_contract_poly p, X x) {
+      poly::evaluate(polygnition::test::scalar_only_algorithm{}, p, x);
+    };
 
 template <typename Preprocessed, typename X>
 concept can_call_preprocessed =
@@ -247,6 +339,13 @@ constexpr auto extensible_complex_fma = polygnition::fma(
 static_assert(extensible_complex_fma.real().value == 0.0);
 static_assert(extensible_complex_fma.imag().value == 16.0);
 
+static_assert(!can_batch_evaluate_to<batch_output &>);
+static_assert(can_batch_evaluate_span_to<std::span<double>>);
+static_assert(!can_batch_evaluate_to<batch_output>);
+static_assert(can_descriptor_batch_evaluate_to<batch_output &>);
+static_assert(can_descriptor_batch_evaluate_span_to<std::span<double>>);
+static_assert(!can_descriptor_batch_evaluate_to<batch_output>);
+static_assert(!can_scalar_only_evaluate_with<polygnition::lanes<double, 4>>);
 static_assert(can_call_preprocessed<poly::motzkin_preprocessed_t<double>,
                                     double>);
 static_assert(can_call_preprocessed_with_profile<
@@ -632,6 +731,108 @@ int main() {
     ut::expect(got == expected);
   };
 
+  ut::test("batch_automatic_matches_scalar_horner") = [] {
+    constexpr auto p = poly::literal<1.0, -3.0, 5.0, -7.0, 11.0, -13.0,
+                                     17.0, -19.0, 23.0>();
+    auto const xs = std::array{-1.0, -0.5, -0.25, 0.0, 0.25, 0.5,
+                               0.75, 1.0, 1.25, 1.5, 1.75};
+    auto out = std::array<double, xs.size()>{};
+
+    auto const produced = poly::evaluate(poly::automatic, p,
+                                         std::span<double const>{xs},
+                                         std::span<double>{out});
+
+    ut::expect(produced.size() == xs.size());
+    for (auto i = std::size_t{}; i < xs.size(); ++i) {
+      ut::expect(ut::approx(out[i], poly::evaluate(poly::horner, p, xs[i]),
+                            1e-12));
+    }
+  };
+
+  ut::test("batch_store_matches_result_width_and_destination") = [] {
+    std::array<double, 17> xs{}, ys{};
+    auto const p = poly::literal<1.0, 2.0>();
+    (void)poly::evaluate(polygnition::test::constant_strategy{}, p,
+                         poly::batch_input(xs), poly::batch_output(ys));
+    ut::expect(std::ranges::all_of(ys, [](auto y) { return y == 7.; }));
+
+    std::array<std::complex<double>, 17> complex_outputs{};
+    (void)poly::evaluate(poly::horner, p, poly::batch_input(xs),
+                         poly::batch_output(complex_outputs));
+    ut::expect(std::ranges::all_of(complex_outputs,
+                                   [](auto y) { return y == 2.; }));
+  };
+
+  ut::test("batch preserves every coefficient lane at every point") = [] {
+    using vector = polygnition::lanes<double, 4>;
+    using split = polygnition::split_complex<vector>;
+    poly::polynomial_t<split, 1> p{};
+    for (int j = 0; j < 4; ++j) {
+      p[0].real[j] = j + 1;
+      p[0].imag[j] = -(j + 1);
+      p[1].real[j] = 10 + j;
+      p[1].imag[j] = 40 - j;
+    }
+    std::array<double, 17> xs{};
+    for (std::size_t i = 0; i < xs.size(); ++i)
+      xs[i] = static_cast<double>(i + 1);
+    auto const input = poly::batch_input(xs);
+    auto const check = [&](auto evaluate) {
+      std::array<split, 17> ys{};
+      (void)evaluate(input, poly::batch_output(ys));
+      for (std::size_t i = 0; i < xs.size(); ++i) {
+        for (int j = 0; j < 4; ++j) {
+          ut::expect(ys[i].real[j] == (j + 1) * xs[i] + 10 + j);
+          ut::expect(ys[i].imag[j] == -(j + 1) * xs[i] + 40 - j);
+        }
+      }
+    };
+    check([&](auto in, auto out) { (void)poly::evaluate(poly::horner, p, in, out); });
+    check([&](auto in, auto out) { (void)poly::evaluate(poly::automatic, p, in, out); });
+  };
+
+  ut::test("batch_descriptors_match_raw_spans") = [] {
+    constexpr auto p = poly::literal<1.0, -3.0, 5.0, -7.0, 11.0>();
+    auto const xs = std::array{-1.0, -0.5, 0.0, 0.5, 1.0};
+    auto descriptor_out = std::array<double, xs.size()>{};
+    auto span_out = std::array<double, xs.size()>{};
+
+    auto const descriptor_result = poly::evaluate(
+        poly::automatic, p, poly::batch_input(xs),
+        poly::batch_output(descriptor_out));
+    auto const span_result = poly::evaluate(poly::automatic, p,
+                                            std::span<double const>{xs},
+                                            std::span<double>{span_out});
+
+    auto const empty = poly::evaluate(poly::automatic, p, std::span<double const>{},
+                                      std::span<double>{});
+    ut::expect(empty.empty());
+    ut::expect(descriptor_result.size() == xs.size());
+    ut::expect(span_result.size() == xs.size());
+    for (auto i = std::size_t{}; i < xs.size(); ++i) {
+      ut::expect(ut::approx(descriptor_out[i], span_out[i], 1e-12));
+    }
+  };
+
+  ut::test("batch_automatic_mixed_precision_matches_scalar") = [] {
+    constexpr auto p = poly::literal<1.0, -100000000.0, 100000000.0>();
+    auto const xs = std::array{1.0F, 1.0F, 1.0F, 1.0F, 1.0F, 1.0F,
+                               1.0F, 1.0F, 1.0F, 1.0F, 1.0F};
+    auto out = std::array<float, xs.size()>{};
+
+    auto const produced = poly::evaluate(poly::automatic, p,
+                                         poly::batch_input(xs),
+                                         poly::batch_output(out));
+
+    ut::expect(produced.size() == xs.size());
+    for (auto i = std::size_t{}; i < xs.size(); ++i) {
+      auto const expected =
+          static_cast<float>(poly::evaluate(poly::horner, p, xs[i]));
+      ut::expect(out[i] == expected);
+      ut::expect(out[i] == 1.0F);
+    }
+  };
+
   ut::test("complex_coefficients_evaluate_at_real_lanes") = [] {
     auto const p = poly::polynomial_t<std::complex<double>, 2>{
         std::complex<double>{1.0, -0.25}, std::complex<double>{-2.0, 0.5},
@@ -692,6 +893,138 @@ int main() {
       ut::expect(ut::approx(got.real[i], expected.real(), 1e-12));
       ut::expect(ut::approx(got.imag[i], expected.imag(), 1e-12));
     }
+  };
+
+  ut::test("batch_automatic_knuth_complex_points") = [] {
+    constexpr auto p = poly::literal<1.0, -2.0, 3.0, -4.0, 5.0>();
+    auto const xs = std::array{std::complex<double>{1.0, 0.0},
+                               std::complex<double>{0.5, -0.25},
+                               std::complex<double>{-0.125, 0.75}};
+    auto out = std::array<std::complex<double>, xs.size()>{};
+
+    auto const produced = poly::evaluate(poly::automatic, p,
+                                         poly::batch_input(xs),
+                                         poly::batch_output(out));
+
+    ut::expect(produced.size() == xs.size());
+    for (auto i = std::size_t{}; i < xs.size(); ++i) {
+      auto const expected = poly::evaluate(poly::knuth, p, xs[i]);
+      ut::expect(ut::approx(out[i].real(), expected.real(), 1e-12));
+      ut::expect(ut::approx(out[i].imag(), expected.imag(), 1e-12));
+    }
+  };
+
+  ut::test("batch_horner_split_complex_aos") = [] {
+    using z_t = polygnition::split_complex<double>;
+    constexpr auto p = poly::literal<1.0, -2.0, 3.0, -4.0, 5.0>();
+    auto const xs =
+        std::array{z_t{1.0, 0.0}, z_t{0.5, -0.25}, z_t{-0.125, 0.75},
+                   z_t{0.75, 0.125}, z_t{-0.5, -0.875}};
+    auto out = std::array<z_t, xs.size()>{};
+
+    auto const produced = poly::evaluate(poly::horner, p,
+                                         poly::batch_input(xs),
+                                         poly::batch_output(out));
+
+    ut::expect(produced.size() == xs.size());
+    for (auto i = std::size_t{}; i < xs.size(); ++i) {
+      auto const expected = poly::evaluate(poly::horner, p, xs[i]);
+      ut::expect(ut::approx(out[i].real, expected.real, 1e-12));
+      ut::expect(ut::approx(out[i].imag, expected.imag, 1e-12));
+    }
+  };
+
+  ut::test("batch_preprocessed_motzkin_and_user_strategy") = [] {
+    auto const p = poly::polynomial_t{2.0, -5.0, 7.0, -11.0, 13.0};
+    auto const pre = poly::preprocess_motzkin(p);
+    auto const xs = std::array{-1.0, -0.25, 0.0, 0.5, 1.25};
+    auto motzkin_out = std::array<double, xs.size()>{};
+    auto sentinel_out = std::array<double, xs.size()>{};
+
+    (void)poly::evaluate(poly::motzkin, pre, poly::batch_input(xs),
+                         poly::batch_output(motzkin_out));
+    (void)poly::evaluate(polygnition::test::sentinel_algorithm{}, p,
+                         poly::batch_input(xs),
+                         poly::batch_output(sentinel_out));
+
+    for (auto i = std::size_t{}; i < xs.size(); ++i) {
+      ut::expect(ut::approx(motzkin_out[i], poly::evaluate(poly::horner, p, xs[i]),
+                            1e-12));
+      ut::expect(ut::approx(sentinel_out[i],
+                            poly::evaluate(poly::horner, p, xs[i]) + 1.0,
+                            1e-12));
+    }
+  };
+
+  ut::test("batch_hoists_scheme_prepare_once") = [] {
+    constexpr auto p = poly::literal<1.0, -2.0, 3.0>();
+    auto const xs = std::array{-1.0, -0.5, 0.25, 1.5, 2.0};
+    auto out = std::array<double, xs.size()>{};
+
+    polygnition::test::prepare_count = 0;
+    (void)poly::evaluate(polygnition::test::counting_prepare_algorithm{}, p,
+                         poly::batch_input(xs), poly::batch_output(out));
+
+    ut::expect(polygnition::test::prepare_count == 1);
+    for (auto i = std::size_t{}; i < xs.size(); ++i) {
+      ut::expect(ut::approx(out[i], poly::evaluate(poly::horner, p, xs[i]),
+                            1e-12));
+    }
+  };
+
+  ut::test("batch_scalar_fallback_accepts_scalar_only_strategy") = [] {
+    constexpr auto p = poly::literal<1.0, -2.0, 3.0>();
+    auto const xs = std::array{-1.0, -0.5, 0.25, 1.5, 2.0};
+    auto out = std::array<double, xs.size()>{};
+
+    auto const produced = poly::evaluate(
+        polygnition::test::scalar_only_algorithm{}, p, poly::batch_input(xs),
+        poly::batch_output(out));
+
+    ut::expect(produced.size() == xs.size());
+    for (auto i = std::size_t{}; i < xs.size(); ++i) {
+      ut::expect(ut::approx(out[i], poly::evaluate(poly::horner, p, xs[i]) + 2.0,
+                            1e-12));
+    }
+  };
+
+  ut::test("batch_size_mismatch_is_an_error") = [] {
+    constexpr auto p = poly::literal<1.0, -2.0, 3.0>();
+    auto const xs = std::array{0.0, 1.0, 2.0};
+    auto out = std::array<double, 2>{};
+    auto threw = false;
+    try {
+      (void)poly::evaluate(poly::horner, p, std::span<double const>{xs},
+                           std::span<double>{out});
+    } catch (std::invalid_argument const &) {
+      threw = true;
+    }
+    ut::expect(threw);
+  };
+
+  ut::test("batch_descriptors_and_size_precondition") = [] {
+    constexpr auto p = poly::literal<1.0, 2.0, 3.0, 4.0, 5.0>();
+    auto const xs = std::array{0.0, 0.5, 1.0, 1.5};
+    auto out = std::array<double, xs.size()>{};
+
+    auto const produced = poly::evaluate(poly::motzkin, p,
+                                         poly::batch_input(xs),
+                                         poly::batch_output(out));
+    ut::expect(produced.size() == xs.size());
+    for (auto i = std::size_t{}; i < xs.size(); ++i) {
+      ut::expect(ut::approx(out[i], poly::evaluate(poly::horner, p, xs[i]),
+                            1e-12));
+    }
+
+    auto too_small = std::array<double, 3>{};
+    auto threw = false;
+    try {
+      (void)poly::evaluate(poly::motzkin, p, poly::batch_input(xs),
+                           poly::batch_output(too_small));
+    } catch (std::invalid_argument const &) {
+      threw = true;
+    }
+    ut::expect(threw);
   };
 
   ut::test("static split coefficients can select without equality") = [] {

@@ -1,0 +1,59 @@
+#include <array>
+#include <boost/ut.hpp>
+#include <complex>
+#include <polygnition/poly.hpp>
+#include <span>
+#include <stdexcept>
+
+namespace poly = polygnition::polynomial;
+namespace ut = boost::ut;
+
+namespace {
+template <typename F> bool rejects_overlap(F operation) {
+  try {
+    operation();
+  } catch (std::invalid_argument const &) {
+    return true;
+  }
+  return false;
+}
+
+constexpr auto p = poly::literal<0.125, -0.25, 0.5, -1.0, 2.0>();
+using complex = std::complex<double>;
+
+template <typename T, typename Algorithm>
+void check_contiguous(Algorithm algorithm) {
+  auto storage = std::array<T, 34>{};
+  for (std::size_t i = 0; i < storage.size(); ++i)
+    storage[i] = T{static_cast<double>(i) / 64.0};
+  auto const original = storage;
+  for (int direction : {-1, 1}) {
+    auto input = std::span<T const>{storage.data() + (direction < 0), 17};
+    auto output = std::span<T>{storage.data() + (direction > 0), 17};
+    ut::expect(rejects_overlap(
+        [&] { (void)poly::evaluate(algorithm, p, input, output); }));
+    ut::expect(storage == original); // Validation precedes the first store.
+  }
+
+  (void)poly::evaluate(algorithm, p, poly::batch_input(storage), poly::batch_output(storage));
+  for (std::size_t i = 0; i < storage.size(); ++i)
+    ut::expect(std::abs(storage[i] -
+                        poly::evaluate(algorithm, p, original[i])) < 1e-14);
+
+  storage = original;
+  // Adjacent ranges share a boundary, but no elements.
+  (void)poly::evaluate(algorithm, p, std::span<T const>{storage.data(), 17},
+                       std::span<T>{storage.data() + 17, 17});
+  for (std::size_t i = 0; i < 17; ++i)
+    ut::expect(std::abs(storage[i + 17] -
+                        poly::evaluate(algorithm, p, original[i])) < 1e-14);
+}
+} // namespace
+
+int main() {
+  ut::test("contiguous_batches_validate_overlap_before_writing") = [] {
+    check_contiguous<double>(poly::horner);
+    check_contiguous<complex>(poly::knuth);
+  };
+
+}

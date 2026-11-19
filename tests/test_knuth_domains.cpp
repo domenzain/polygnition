@@ -113,6 +113,31 @@ int main() {
         unit_values_match_reference<128>());
   };
 
+  ut::test("knuth_handles_norm_overflow_in_mixed_batches") = [] {
+    auto const xs = std::array<complex_t, 7>{
+        complex_t{0.25, 0.5},  complex_t{1e154, 1e154},
+        complex_t{0.0, 1.0},   complex_t{-1e154, 1e154},
+        complex_t{0.5, -0.25}, complex_t{1e154, -1e154},
+        complex_t{1.0, 0.0}};
+    auto out = std::array<complex_t, xs.size()>{};
+    (void)poly::evaluate(poly::knuth, quadratic, poly::batch_input(xs), poly::batch_output(out));
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+      auto const z = std::complex<long double>{xs[i].real(), xs[i].imag()};
+      auto const reference = (static_cast<long double>(quadratic[0]) * z +
+                              static_cast<long double>(quadratic[1])) *
+                                 z +
+                             static_cast<long double>(quadratic[2]);
+      ut::expect(std::isfinite(out[i].real()) && std::isfinite(out[i].imag()));
+      ut::expect(std::abs(std::complex<long double>{out[i]} - reference) <
+                 1e-14L);
+    }
+    using lane = polygnition::lanes<double, 4>;
+    auto const result = poly::evaluate(
+        poly::knuth, quadratic,
+        polygnition::split_complex<lane>{lane{1e154}, lane{1e154}});
+    ut::expect(std::abs(result.real[0] + 2.0) < 1e-14);
+  };
+
   ut::test("knuth_guards_custom_simd_lanes") = [] {
     auto const indexed = poly::evaluate(
         poly::knuth, quadratic,

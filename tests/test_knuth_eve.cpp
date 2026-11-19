@@ -232,6 +232,22 @@ int main() {
     ut::expect(std::abs(static_cast<long double>(got) - oracle) <= bound);
   };
 
+  ut::test("knuth_eve_preprocessed_degree5_batch_matches_horner") = [] {
+    constexpr auto p = poly::literal<2.0, 3.0, 4.0, -7.0, -70.0, -29.0>();
+    constexpr auto pre = poly::preprocess_knuth_eve(p, std::array{5.0, -7.0});
+
+    std::array xs{-2.0, -1.25, -0.5, 0.0, 0.25, 0.75, 1.5, 2.25, 3.0};
+    std::array<double, xs.size()> out{};
+
+    (void)poly::evaluate(poly::knuth_eve, pre, poly::batch_input(xs),
+                         poly::batch_output(out));
+
+    for (auto i = std::size_t{}; i < xs.size(); ++i) {
+      auto const expected = poly::evaluate(poly::horner, p, xs[i]);
+      ut::expect(ut::approx(out[i], expected, 1e-10));
+    }
+  };
+
   ut::test("knuth_eve_preprocessed_even_degree_keeps_quadratic_base") = [] {
     // p(x)=((4x²-2x+1)(x²+5)-11)(x²-3)+7
     constexpr auto p =

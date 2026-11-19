@@ -1,4 +1,6 @@
 #pragma once
+#include <ranges>
+#include <span>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -556,6 +558,41 @@ concept ring_ops = std::semiregular<T> && requires(T a, T b) {
 template <typename T>
 concept closed_ring = std::regular<T> && ring_ops<T>;
 
+namespace detail {
+template <typename R> struct is_span : std::false_type {};
+template <typename T, std::size_t Extent>
+struct is_span<std::span<T, Extent>> : std::true_type {};
+template <typename R>
+inline constexpr bool is_span_v = is_span<std::remove_cvref_t<R>>::value;
+
+template <typename R>
+concept sized_contiguous_range =
+    std::ranges::contiguous_range<R> && std::ranges::sized_range<R>;
+
+template <typename R>
+concept writable_sized_contiguous_range =
+    sized_contiguous_range<R> &&
+    (!std::is_const_v<
+        std::remove_reference_t<std::ranges::range_reference_t<R>>>);
+
+template <typename R>
+concept writable_sized_contiguous_lvalue_range =
+    std::is_lvalue_reference_v<R> && writable_sized_contiguous_range<R>;
+
+template <sized_contiguous_range R>
+[[nodiscard]] constexpr auto span_from_range(R &&range) {
+  using value_type = std::remove_cvref_t<std::ranges::range_value_t<R>>;
+  return std::span<value_type const>{std::ranges::data(range),
+                                     std::ranges::size(range)};
+}
+
+template <writable_sized_contiguous_range R>
+[[nodiscard]] constexpr auto writable_span_from_range(R &&range) {
+  using value_type = std::remove_cvref_t<std::ranges::range_value_t<R>>;
+  return std::span<value_type>{std::ranges::data(range),
+                               std::ranges::size(range)};
+}
+} // namespace detail
 } // namespace polygnition
 
 namespace polygnition::polynomial::detail {

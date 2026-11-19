@@ -143,7 +143,7 @@ every coefficient evaluation and error bound. Explicit
 `polygnition/knuth_eve.hpp` adds a preprocessed Knuth-Eve evaluator for users
 who can supply the roots of the odd part of `p(x + shift)`. Raw polynomials are
 not automatically transformed into Knuth-Eve form because root selection is a
-numerical policy. The preprocessed form supports `evaluate`, `error_bound`, and automatic selection.
+numerical policy. The preprocessed form supports `evaluate`, `error_bound`, batch evaluation, and automatic selection.
 
 ```cpp
 #include <array>
