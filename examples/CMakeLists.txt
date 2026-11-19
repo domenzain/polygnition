@@ -1,6 +1,10 @@
 add_executable(polygnition_camera_pipeline camera_pipeline.cpp)
 target_link_libraries(polygnition_camera_pipeline PRIVATE polygnition::polygnition)
 
+add_executable(polygnition_chebyshev_showcase chebyshev_showcase.cpp)
+target_link_libraries(polygnition_chebyshev_showcase PRIVATE polygnition::polygnition)
+
 if (ENABLE_TESTING)
   add_test(NAME example_camera_pipeline COMMAND polygnition_camera_pipeline)
+  add_test(NAME example_chebyshev_showcase COMMAND polygnition_chebyshev_showcase)
 endif()
