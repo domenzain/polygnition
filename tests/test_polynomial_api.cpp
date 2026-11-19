@@ -34,6 +34,17 @@ int main() {
     ut::expect(value.coeff(3) == 0);
   };
 
+  ut::test("bindings") = [] {
+    auto const f = poly::polynomial_t{1., 2, 3};
+    static_assert(std::is_same_v<decltype(poly::get<0>(f)), double const &>);
+    static_assert(std::is_same_v<decltype(poly::get<0>(std::move(f))),
+                                 double const &&>);
+    auto const [a, b, c] = f;
+    ut::expect(a == 1.);
+    ut::expect(b == 2.);
+    ut::expect(c == 3.);
+  };
+
   ut::test("default_construction") = [] {
     ut::expect(std::ranges::all_of(
         poly::polynomial_t<double, 3>{},

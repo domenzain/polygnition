@@ -1,7 +1,9 @@
 #pragma once
 #include <array>
 #include <cstddef>
+#include <tuple>
 #include <type_traits>
+#include <utility>
 
 namespace polygnition::polynomial {
 
@@ -46,7 +48,47 @@ template <typename T, int N>
   return N;
 }
 
+template <std::size_t I, typename T, int N>
+[[nodiscard]] constexpr decltype(auto) get(polynomial_t<T, N> &p) noexcept {
+  static_assert(I < static_cast<std::size_t>(N + 1),
+                "coefficient index exceeds polynomial storage");
+  return (p[I]);
+}
+
+template <std::size_t I, typename T, int N>
+[[nodiscard]] constexpr decltype(auto) get(polynomial_t<T, N> const &p) noexcept {
+  static_assert(I < static_cast<std::size_t>(N + 1),
+                "coefficient index exceeds polynomial storage");
+  return (p[I]);
+}
+
+template <std::size_t I, typename T, int N>
+[[nodiscard]] constexpr decltype(auto) get(polynomial_t<T, N> &&p) noexcept {
+  static_assert(I < static_cast<std::size_t>(N + 1),
+                "coefficient index exceeds polynomial storage");
+  return std::move(p[I]);
+}
+
+template <std::size_t I, typename T, int N>
+[[nodiscard]] constexpr decltype(auto) get(polynomial_t<T, N> const &&p) noexcept {
+  static_assert(I < static_cast<std::size_t>(N + 1),
+                "coefficient index exceeds polynomial storage");
+  return std::move(p[I]);
+}
+
 // NOTE: polynomial_t{cₙ, …, c₀}; deduction guide
 template <class T, class... U>
 polynomial_t(T, U...) -> polynomial_t<std::common_type_t<T, U...>, sizeof...(U)>;
 } // namespace polygnition::polynomial
+
+namespace std {
+
+template <typename T, int N>
+struct tuple_size<::polygnition::polynomial::polynomial_t<T, N>>
+    : integral_constant<size_t, N + 1> {};
+
+template <size_t I, typename T, int N>
+struct tuple_element<I, ::polygnition::polynomial::polynomial_t<T, N>> {
+  using type = T;
+};
+} // namespace std
