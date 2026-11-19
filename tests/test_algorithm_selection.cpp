@@ -128,6 +128,29 @@ static_assert(selects<
                           std::complex<double>, poly::algorithm::knuth_t>);
 static_assert(selects<decltype(poly::literal<1.0f, 2.0f, 3.0f, 4.0f, 5.0f>()),
                       float, poly::algorithm::motzkin_t>);
+// The first matching Knuth row cannot evaluate a real argument. Continue to
+// Horner, then stop before instantiating the invalid strategy after it.
+namespace lazy_selection {
+namespace d = poly::detail;
+using subject = floating_t<4>;
+constexpr auto invalid_strategy = static_cast<d::strategy_category>(999);
+using scalar_key = d::selection_key<subject, double, poly::evaluation_intent::latency>;
+static_assert(!d::tuning_table<>::try_select_valid_choice<scalar_key, subject, double>());
+using scalar_table = d::tuning_table<
+    d::floating_latency_row(0, d::any_degree, d::strategy_category::knuth, 0),
+    d::floating_latency_row(0, d::any_degree, d::strategy_category::horner, 0),
+    d::floating_latency_row(0, d::any_degree, invalid_strategy, 0)>;
+static_assert(scalar_table::try_select_valid_choice<scalar_key, subject, double>()
+                  ->strategy == d::strategy_category::horner);
+} // namespace lazy_selection
+
+
+// A scalar point uses the latency bands. Four independent points use the
+// throughput bands even though both arguments contain the same scalar type.
+static_assert(selects<floating_t<12>, double, poly::algorithm::horner_t>);
+static_assert(selects<floating_t<12>, polygnition::lanes<double, 4>,
+                      poly::algorithm::dorn_t<4>>);
+static_assert(selects<floating_t<20>, double, poly::algorithm::dorn_t<4>>);
 template <int N> [[nodiscard]] consteval auto check_degree_selection() {
   using static_floating_t = decltype(static_floating_poly<N>());
   using runtime_floating_t = poly::polynomial_t<double, N>;

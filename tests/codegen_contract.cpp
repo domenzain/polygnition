@@ -69,6 +69,18 @@ polygnition_codegen_automatic_degree12(double x) {
 }
 
 extern "C" [[gnu::noinline, gnu::used]] double
+polygnition_codegen_automatic_degree20(double x) {
+  constexpr auto p = make_literal<20>();
+  return p(x);
+}
+
+extern "C" [[gnu::noinline, gnu::used]] double
+polygnition_codegen_automatic_degree48(double x) {
+  constexpr auto p = make_literal<48>();
+  return p(x);
+}
+
+extern "C" [[gnu::noinline, gnu::used]] double
 polygnition_codegen_horner_degree20(double x) {
   constexpr auto p = make_literal<20>();
   return poly::evaluate(poly::horner, p, x);
@@ -157,6 +169,8 @@ int main() {
         polygnition_codegen_algebra_static_motzkin(x);
     auto const runtime_motzkin = polygnition_codegen_runtime_motzkin(coeffs, x);
     auto const automatic_degree12 = polygnition_codegen_automatic_degree12(x);
+    auto const automatic_degree20 = polygnition_codegen_automatic_degree20(x);
+    auto const automatic_degree48 = polygnition_codegen_automatic_degree48(x);
     auto const horner_degree20 = polygnition_codegen_horner_degree20(x);
     auto const static_bridge_degree20 =
         polygnition_codegen_static_bridge_degree20(x);
@@ -174,8 +188,14 @@ int main() {
         1e-8) {
       return 2;
     }
+    if (std::abs(automatic_degree20 - horner_degree20) > 1e-7) {
+      return 3;
+    }
     if (std::abs(static_bridge_degree20 - horner_degree20) > 1e-7) {
       return 9;
+    }
+    if (!close_relative(automatic_degree48, horner_degree48, 1e-12)) {
+      return 4;
     }
     if (!close_relative(polygnition_codegen_dorn2_degree20(x), horner_degree20,
                         1e-12)) {

@@ -17,6 +17,35 @@ enum class value_category : unsigned {
   other,
 };
 
+using ::polygnition::polynomial::evaluation_intent;
+
+enum class coefficient_shape : unsigned {
+  any,
+  leading_nonzero,
+  motzkin_safe,
+};
+
+
+struct tuning_row {
+  value_category coeff;
+  value_category var;
+  storage_category storage;
+  evaluation_intent intent;
+  int first_degree;
+  int last_degree;
+  strategy_category strategy;
+  int stride;
+  int coeff_bits = 0;
+  int var_bits = 0;
+  int lanes = 0;
+  coefficient_shape shape = coefficient_shape::any;
+  subject_kind subject = subject_kind::any;
+};
+
+inline constexpr auto any_degree = 1'000'000;
+inline constexpr auto any_bits = 0;
+inline constexpr auto any_lanes = 0;
+
 template <typename T> [[nodiscard]] consteval auto value_category_for() {
   using raw_type = std::remove_cvref_t<T>;
   using shape = value_shape_t<raw_type>;
@@ -38,6 +67,36 @@ template <typename T> [[nodiscard]] consteval auto value_category_for() {
     return value_category::other;
   }
 }
+
+template <typename T> [[nodiscard]] consteval auto element_bits_for() -> int {
+  using raw_type = std::remove_cvref_t<T>;
+  using scalar = typename value_shape_t<raw_type>::scalar_type;
+  if constexpr (arithmetic<scalar>) {
+    return static_cast<int>(sizeof(scalar) * CHAR_BIT);
+  } else {
+    return 0;
+  }
+}
+
+template <typename T> [[nodiscard]] consteval auto lane_count_for() -> int {
+  using raw_type = std::remove_cvref_t<T>;
+  return static_cast<int>(value_shape_t<raw_type>::lane_count);
+}
+
+template <typename T>
+concept packed_selection_argument =
+    (value_shape_t<std::remove_cvref_t<T>>::lane_count > 1);
+
+template <typename... Vars>
+[[nodiscard]] consteval auto default_selection_intent_for()
+    -> evaluation_intent {
+  if constexpr ((packed_selection_argument<Vars> || ...)) {
+    return evaluation_intent::throughput;
+  } else {
+    return evaluation_intent::latency;
+  }
+}
+
 template <typename P> [[nodiscard]] consteval auto motzkin_polynomial_is_safe() {
   using polynomial_type = std::remove_cvref_t<P>;
   if constexpr (!static_polynomial_subject<polynomial_type> ||
@@ -84,6 +143,23 @@ concept static_degree_classifiable = static_polynomial_subject<P> &&
                    static_operand_polynomial<P>(), polynomial_subject_traits_t<P>::degree)>;
     };
 
+template <typename P> [[nodiscard]] consteval auto coefficient_shape_for() {
+  using polynomial_type = std::remove_cvref_t<P>;
+  if constexpr (!static_degree_classifiable<polynomial_type>) {
+    return coefficient_shape::any;
+  } else {
+    using coeff_type = polynomial_coefficient_t<polynomial_type>;
+    constexpr auto leading = static_operand_polynomial<polynomial_type>()[0];
+    if constexpr (leading == coeff_type{}) {
+      return coefficient_shape::any;
+    } else if constexpr (motzkin_polynomial_is_safe<polynomial_type>()) {
+      return coefficient_shape::motzkin_safe;
+    } else {
+      return coefficient_shape::leading_nonzero;
+    }
+  }
+}
+
 template <typename P> [[nodiscard]] consteval auto selection_degree_for() -> int {
   using subject_type = std::remove_cvref_t<P>;
   using identity = polynomial_subject_traits_t<subject_type>;
@@ -94,6 +170,32 @@ template <typename P> [[nodiscard]] consteval auto selection_degree_for() -> int
     return identity::degree;
   }
 }
+
+template <typename P> struct selection_subject_traits;
+
+template <typename P> [[nodiscard]] consteval auto subject_shape_for() {
+  using subject_type = std::remove_cvref_t<P>;
+  if constexpr (coefficient_polynomial_subject<subject_type>) {
+    return coefficient_shape_for<subject_type>();
+  } else {
+    return coefficient_shape::any;
+  }
+}
+
+template <typename P>
+  requires selectable_univariate_subject<std::remove_cvref_t<P>>
+struct selection_subject_traits<P> {
+  using subject_type = std::remove_cvref_t<P>;
+  using identity = polynomial_subject_traits_t<subject_type>;
+  using coefficient_type = typename identity::coefficient_type;
+
+  static constexpr auto degree = selection_degree_for<subject_type>();
+  static constexpr auto storage = identity::storage;
+  static constexpr auto shape = subject_shape_for<subject_type>();
+  static constexpr auto subject = identity::kind;
+  static constexpr auto native_strategy = identity::native_strategy;
+};
+
 template <typename P, typename Var>
 using selection_eval_result_t =
     eval_result_t<std::remove_cvref_t<P>, std::remove_cvref_t<Var>>;
@@ -122,6 +224,53 @@ template <strategy_category Strategy, int Stride>
   }
 }
 
+template <typename P, typename Var, evaluation_intent Intent>
+struct selection_key {
+  using subject_type = std::remove_cvref_t<P>;
+  using subject_traits = selection_subject_traits<subject_type>;
+  using polynomial_type = subject_type;
+  using coeff_type = typename subject_traits::coefficient_type;
+  using var_type = std::remove_cvref_t<Var>;
+
+  static constexpr auto degree = subject_traits::degree;
+  static constexpr auto coeff_kind = value_category_for<coeff_type>();
+  static constexpr auto var_kind = value_category_for<var_type>();
+  static constexpr auto storage = subject_traits::storage;
+  static constexpr auto intent = Intent;
+  static constexpr auto coeff_bits = element_bits_for<coeff_type>();
+  static constexpr auto var_bits = element_bits_for<var_type>();
+  static constexpr auto lanes = lane_count_for<var_type>();
+  static constexpr auto shape = subject_traits::shape;
+  static constexpr auto subject = subject_traits::subject;
+};
+
+template <typename Key>
+[[nodiscard]] constexpr auto row_matches(tuning_row const &row,
+                                         bool match_lanes) -> bool {
+  auto const coeff_matches =
+      row.coeff == value_category::any || row.coeff == Key::coeff_kind;
+  auto const var_matches =
+      row.var == value_category::any || row.var == Key::var_kind;
+  auto const storage_matches = row.storage == storage_category::any ||
+                               row.storage == Key::storage;
+  auto const coeff_bits_match =
+      row.coeff_bits == 0 || row.coeff_bits == Key::coeff_bits;
+  auto const var_bits_match =
+      row.var_bits == 0 || row.var_bits == Key::var_bits;
+  auto const lanes_match =
+      !match_lanes || row.lanes == 0 || row.lanes == Key::lanes;
+  auto const shape_matches =
+      row.shape == coefficient_shape::any || row.shape == Key::shape ||
+      (row.shape == coefficient_shape::leading_nonzero &&
+       Key::shape == coefficient_shape::motzkin_safe);
+  auto const subject_matches =
+      row.subject == subject_kind::any || row.subject == Key::subject;
+  return coeff_matches && var_matches && storage_matches && coeff_bits_match &&
+         var_bits_match && lanes_match && shape_matches && subject_matches &&
+         row.intent == Key::intent &&
+         row.first_degree <= Key::degree && Key::degree < row.last_degree;
+}
+
 template <algorithm_choice Choice>
 [[nodiscard]] consteval auto strategy_constant() {
   return strategy_constant<Choice.strategy, Choice.stride>();
@@ -137,35 +286,234 @@ template <algorithm_choice Choice, typename P, typename Var>
   };
 }
 
+struct scalar_row_selection {
+  using choice_type = algorithm_choice;
+  static constexpr bool match_lanes = true;
 
-// Known representations have an evaluator of their own. Dense coefficients
-// also permit two cheaper forms whose validity can be decided from the type.
-template <typename P, typename X>
-[[nodiscard]] consteval auto semantic_choice() -> std::optional<algorithm_choice> {
-  using subject = std::remove_cvref_t<P>;
-  using identity = polynomial_subject_traits_t<subject>;
-  constexpr auto native = identity::native_strategy;
-  if constexpr (coefficient_polynomial_subject<subject> &&
-                identity::kind == subject_kind::ring_polynomial) {
-    constexpr auto coeff = value_category_for<typename identity::coefficient_type>();
-    constexpr auto point = value_category_for<X>();
-    constexpr auto quartic = algorithm_choice{strategy_category::motzkin, 0};
-    constexpr auto complex_point = algorithm_choice{strategy_category::knuth, 0};
-    if constexpr (point == value_category::floating_real &&
-                  motzkin_polynomial_is_safe<subject>()) {
-      if constexpr (strategy_conforms<quartic, subject, X>())
-        return quartic;
-    }
-    if constexpr (point == value_category::complex_floating &&
-                  (coeff == value_category::floating_real ||
-                   coeff == value_category::integral_real) &&
-                  selection_degree_for<subject>() >= 4) {
-      if constexpr (strategy_conforms<complex_point, subject, X>())
-        return complex_point;
+  template <tuning_row Row, typename P, typename Var>
+  [[nodiscard]] static consteval auto try_row() -> std::optional<choice_type> {
+    constexpr auto choice = choice_type{Row.strategy, Row.stride};
+    if constexpr (strategy_conforms<choice, P, Var>())
+      return choice;
+    return std::nullopt;
+  }
+};
+
+template <typename P, typename Var>
+[[nodiscard]] consteval auto try_select_native_choice()
+    -> std::optional<algorithm_choice> {
+  using subject_type = std::remove_cvref_t<P>;
+  if constexpr (requires {
+                  selection_subject_traits<subject_type>::native_strategy;
+                }) {
+    constexpr auto choice =
+        selection_subject_traits<subject_type>::native_strategy;
+    if constexpr (strategy_conforms<choice, P, Var>()) {
+      return choice;
     }
   }
-  if constexpr (strategy_conforms<native, subject, X>())
-    return native;
   return std::nullopt;
 }
+
+template <tuning_row... Rows> struct tuning_table {
+private:
+  static constexpr std::array<tuning_row, sizeof...(Rows)> rows{Rows...};
+
+  // Scan metadata as values. Only a matching row instantiates an evaluator.
+  template <typename Selection, typename Key, typename P, typename X,
+            std::size_t Start = 0>
+  [[nodiscard]] static consteval auto try_select()
+      -> std::optional<typename Selection::choice_type> {
+    constexpr auto match = std::find_if(
+        rows.begin() + Start, rows.end(),
+        [](auto const &row) { return row_matches<Key>(row, Selection::match_lanes); });
+    if constexpr (match == rows.end()) {
+      return std::nullopt;
+    } else {
+      constexpr auto choice = Selection::template try_row<*match, P, X>();
+      if constexpr (choice.has_value())
+        return choice;
+      else
+        return try_select<Selection, Key, P, X, match - rows.begin() + 1>();
+    }
+  }
+
+public:
+  template <typename Key, typename P, typename Var>
+  [[nodiscard]] static consteval auto try_select_valid_choice()
+      -> std::optional<algorithm_choice> {
+    return try_select<scalar_row_selection, Key, P, Var>();
+  }
+
+};
+
+template <typename Table, typename Key, typename P, typename Var>
+[[nodiscard]] consteval auto try_select_choice()
+    -> std::optional<algorithm_choice> {
+  constexpr auto tuned = Table::template try_select_valid_choice<Key, P, Var>();
+  if constexpr (tuned.has_value()) {
+    return tuned;
+  } else {
+    return try_select_native_choice<P, Var>();
+  }
+}
+
+template <typename Table, typename Key, typename P, typename Var>
+[[nodiscard]] consteval auto select_valid_choice() -> algorithm_choice {
+  constexpr auto choice = try_select_choice<Table, Key, P, Var>();
+  static_assert(choice.has_value(),
+                "no tuned row or native subject strategy can evaluate this "
+                "subject/key with the documented eval_result_t");
+  return *choice;
+}
+
+template <typename Table, typename Key, typename P, typename Var>
+[[nodiscard]] consteval auto select_valid() {
+  return strategy_constant<select_valid_choice<Table, Key, P, Var>()>();
+}
+
+[[nodiscard]] consteval auto floating_throughput_row(
+    int element_bits, int first_degree, int last_degree,
+    strategy_category strategy, int stride, int lanes)
+    -> tuning_row {
+  return tuning_row{.coeff = value_category::floating_real,
+                    .var = value_category::floating_real,
+                    .storage = storage_category::any,
+                    .intent = evaluation_intent::throughput,
+                    .first_degree = first_degree,
+                    .last_degree = last_degree,
+                    .strategy = strategy,
+                    .stride = stride,
+                    .coeff_bits = element_bits,
+                    .var_bits = element_bits,
+                    .lanes = lanes,
+                    .subject = subject_kind::ring_polynomial};
+}
+
+[[nodiscard]] consteval auto floating_latency_row(
+    int first_degree, int last_degree, strategy_category strategy, int stride)
+    -> tuning_row {
+  return tuning_row{.coeff = value_category::floating_real,
+                    .var = value_category::floating_real,
+                    .storage = storage_category::any,
+                    .intent = evaluation_intent::latency,
+                    .first_degree = first_degree,
+                    .last_degree = last_degree,
+                    .strategy = strategy,
+                    .stride = stride,
+                    .coeff_bits = any_bits,
+                    .var_bits = any_bits,
+                    .lanes = any_lanes,
+                    .subject = subject_kind::ring_polynomial};
+}
+
+[[nodiscard]] consteval auto complex_latency_row(
+    int first_degree, int last_degree, strategy_category strategy, int stride)
+    -> tuning_row {
+  return tuning_row{.coeff = value_category::complex_floating,
+                    .var = value_category::complex_floating,
+                    .storage = storage_category::any,
+                    .intent = evaluation_intent::latency,
+                    .first_degree = first_degree,
+                    .last_degree = last_degree,
+                    .strategy = strategy,
+                    .stride = stride,
+                    .coeff_bits = any_bits,
+                    .var_bits = any_bits,
+                    .lanes = any_lanes,
+                    .subject = subject_kind::ring_polynomial};
+}
+
+
+[[nodiscard]] consteval auto static_motzkin_row(
+    evaluation_intent intent, int lanes) -> tuning_row {
+  return tuning_row{.coeff = value_category::floating_real,
+                    .var = value_category::floating_real,
+                    .storage = storage_category::static_pack,
+                    .intent = intent,
+                    .first_degree = 4,
+                    .last_degree = 5,
+                    .strategy = strategy_category::motzkin,
+                    .stride = 0,
+                    .coeff_bits = any_bits,
+                    .var_bits = any_bits,
+                    .lanes = lanes,
+                    .shape = coefficient_shape::motzkin_safe,
+                    .subject = subject_kind::ring_polynomial};
+}
+
+[[nodiscard]] consteval auto floating_complex_row(
+    evaluation_intent intent, int first_degree, int last_degree,
+    strategy_category strategy, int lanes) -> tuning_row {
+  return tuning_row{.coeff = value_category::floating_real,
+                    .var = value_category::complex_floating,
+                    .storage = storage_category::any,
+                    .intent = intent,
+                    .first_degree = first_degree,
+                    .last_degree = last_degree,
+                    .strategy = strategy,
+                    .stride = 0,
+                    .coeff_bits = any_bits,
+                    .var_bits = any_bits,
+                    .lanes = lanes,
+                    .subject = subject_kind::ring_polynomial};
+}
+
+[[nodiscard]] consteval auto integral_complex_row(
+    evaluation_intent intent, int first_degree, int last_degree,
+    strategy_category strategy) -> tuning_row {
+  auto row = floating_complex_row(intent, first_degree, last_degree, strategy,
+                                   any_lanes);
+  row.coeff = value_category::integral_real;
+  return row;
+}
+
+// Small complex polynomials do too little work to amortize Knuth's norm-domain
+// validation. Keep Horner through cubics for both scalar and batch selection.
+using semantic_tuning_table = tuning_table<
+    static_motzkin_row(evaluation_intent::latency, any_lanes),
+    static_motzkin_row(evaluation_intent::throughput, any_lanes),
+    floating_complex_row(evaluation_intent::latency, 0, 4,
+                         strategy_category::horner, any_lanes),
+    floating_complex_row(evaluation_intent::throughput, 0, 4,
+                         strategy_category::horner, any_lanes),
+    floating_complex_row(evaluation_intent::latency, 4, any_degree,
+                         strategy_category::knuth, any_lanes),
+    floating_complex_row(evaluation_intent::throughput, 4, any_degree,
+                         strategy_category::knuth, any_lanes),
+    integral_complex_row(evaluation_intent::latency, 0, 4,
+                         strategy_category::horner),
+    integral_complex_row(evaluation_intent::throughput, 0, 4,
+                         strategy_category::horner),
+    integral_complex_row(evaluation_intent::latency, 4, any_degree,
+                         strategy_category::knuth),
+    integral_complex_row(evaluation_intent::throughput, 4, any_degree,
+                         strategy_category::knuth)>;
+
+template <typename First, typename Second> struct concatenate_tables;
+
+template <tuning_row... FirstRows, tuning_row... SecondRows>
+struct concatenate_tables<tuning_table<FirstRows...>, tuning_table<SecondRows...>>
+    : tuning_table<FirstRows..., SecondRows...> {};
+
+template <tuning_row... ProfileRows>
+struct profile_table
+    : concatenate_tables<semantic_tuning_table, tuning_table<ProfileRows...>> {
+  using semantic_table = semantic_tuning_table;
+  using measured_table = tuning_table<ProfileRows...>;
+};
+
+using default_tuning_table = profile_table<
+      floating_throughput_row(32, 0, 8, strategy_category::horner, 0, 8),
+      floating_throughput_row(32, 8, 26, strategy_category::dorn, 4, 8),
+      floating_throughput_row(32, 26, any_degree, strategy_category::dorn, 6, 8),
+      floating_throughput_row(64, 0, 8, strategy_category::horner, 0, 4),
+      floating_throughput_row(64, 8, 26, strategy_category::dorn, 4, 4),
+      floating_throughput_row(64, 26, any_degree, strategy_category::dorn, 6, 4),
+      floating_latency_row(0, 16, strategy_category::horner, 0),
+      floating_latency_row(16, 48, strategy_category::dorn, 4),
+      floating_latency_row(48, any_degree, strategy_category::dorn, 5),
+      complex_latency_row(0, 8, strategy_category::horner, 0),
+      complex_latency_row(8, 11, strategy_category::dorn, 2),
+      complex_latency_row(11, any_degree, strategy_category::dorn, 4)>;
 } // namespace polygnition::polynomial::detail

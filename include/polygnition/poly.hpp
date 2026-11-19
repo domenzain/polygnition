@@ -46,6 +46,8 @@ inline constexpr algorithm::estrin_t estrin{};
 inline constexpr algorithm::compensated_t compensated{};
 inline constexpr algorithm::knuth_eve_t knuth_eve{};
 
+enum class evaluation_intent : unsigned { latency, throughput };
+
 template <int K> inline constexpr algorithm::dorn_t<K> dorn{};
 inline constexpr detail::automatic_selector automatic{};
 
@@ -2759,7 +2761,9 @@ concept selectable_evaluation_arguments_for =
 
 template <typename P, typename Var>
 [[nodiscard]] consteval auto selected_scalar_choice() {
-    return semantic_choice<P, Var>();
+    using key = selection_key<P, std::remove_cvref_t<Var>,
+                              default_selection_intent_for<Var>()>;
+    return try_select_choice<default_tuning_table, key, P, Var>();
 }
 template <typename P, typename Var, typename... Remaining>
   requires selectable_evaluation_arguments_for<detail::automatic_selector, P, Var,

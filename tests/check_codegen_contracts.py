@@ -125,6 +125,8 @@ def check(args, build_dir: Path):
         assembly, "polygnition_codegen_algebra_static_motzkin")
     runtime_motzkin = function_body(assembly, "polygnition_codegen_runtime_motzkin")
     automatic_degree12 = function_body(assembly, "polygnition_codegen_automatic_degree12")
+    automatic_degree20 = function_body(assembly, "polygnition_codegen_automatic_degree20")
+    automatic_degree48 = function_body(assembly, "polygnition_codegen_automatic_degree48")
     complex_coeff_real_horner = function_body(
         assembly, "polygnition_codegen_complex_coeff_real_horner")
     complex_fma = function_body(
@@ -146,8 +148,19 @@ def check(args, build_dir: Path):
             "algebra-built static quartic no longer matches direct literal instruction shape")
     require(r"\bv?divsd\b", runtime_motzkin,
             "runtime Motzkin preprocessing should still contain the coefficient division")
+    if count(r"\bvmulsd\b", automatic_degree12) > 2:
+        raise AssertionError(
+            "automatic low-degree real evaluation should stay scalar Horner, not Dorn")
     reject(r"\b(call|j[a-z]+)\b", automatic_degree12,
            "automatic low-degree Horner evaluation should be straight-line code")
+    if count(r"\bvmulsd\b", automatic_degree20) < 3:
+        raise AssertionError(
+            "automatic high-degree real evaluation did not materialize Dorn powers")
+    if count_fma(automatic_degree20) < 8:
+        raise AssertionError(
+            "automatic high-degree real evaluation did not lower to Dorn FMA chains")
+    reject(r"\b(call|j[a-z]+)\b", automatic_degree20,
+           "automatic high-degree Dorn evaluation should be straight-line code")
     if count_fma(complex_coeff_real_horner) < 6:
         raise AssertionError(
             "complex-coefficient Horner at a real point should lower to scalar FMA chains")
@@ -162,6 +175,11 @@ def check(args, build_dir: Path):
     reject(r"\bsub\s+rsp\b|\brep\s+movs\w*\b|\bmemcpy\b|\bv?mov\w*\s+(?:xmmword|ymmword|qword|dword)?\s*ptr\s*\[(?:rsp|rbp)",
            static_bridge_degree20,
            "passing a static literal by value should not materialize coefficient storage")
+    if count_fma(automatic_degree48) < 20:
+        raise AssertionError(
+            "automatic higher-degree real evaluation did not lower to Dorn FMA chains")
+    reject(r"\b(call|j[a-z]+)\b", automatic_degree48,
+           "automatic higher-degree Dorn evaluation should be straight-line code")
     for body, name in [(dorn2_degree20, "dorn<2>"), (dorn6_degree48, "dorn<6>")]:
         if count_fma(body) < 8:
             raise AssertionError(f"explicit {name} evaluation did not lower to FMA chains")

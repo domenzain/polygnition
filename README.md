@@ -39,7 +39,7 @@ s(q) = 1 + k1 q + k2 q² + k3 q³ + k4 q⁴
 `polygnition` lets that become a static degree-4 polynomial. Automatic dispatch
 selects the Motzkin path for this exact case when the constexpr Motzkin
 precomputation gate says the coefficient shape is numerically safe; otherwise it
-falls back to Horner.
+falls back to the table's general quartic row.
 
 ```cpp
 #include <polygnition/poly.hpp>
