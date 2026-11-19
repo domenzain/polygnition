@@ -251,13 +251,13 @@ template <std::size_t I, polynomial_t P>
 
 template <typename P, typename X>
   requires detail::coefficient_polynomial_subject<P> && requires(typename polynomial_subject_traits_t<P>::coefficient_type c, X x,
-        std::common_type_t<typename polynomial_subject_traits_t<P>::coefficient_type, X> value) { value = value * x + c; }
+        std::common_type_t<typename polynomial_subject_traits_t<P>::coefficient_type, X> value) { value = polygnition::fma(value, x, c); }
 [[nodiscard]] constexpr auto tag_invoke(evaluate_t, algorithm::horner_t, P const &p, X const &x) {
   using result_type = std::common_type_t<typename polynomial_subject_traits_t<P>::coefficient_type, X>;
   // Seeded Horner, TAOCP vol. 2, §4.6.4, eq. (2) (p. 486).
   auto value = static_cast<result_type>(p[0]);
   for (std::size_t i = 1; i < std::ranges::size(p); ++i)
-    value = value * x + p[i];
+    value = polygnition::fma(value, x, p[i]);
   return value;
 }
 

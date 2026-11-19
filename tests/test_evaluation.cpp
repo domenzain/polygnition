@@ -98,11 +98,37 @@ template <> struct polynomial_subject_traits<polygnition::test::read_only_line>
 } // namespace polygnition::polynomial
 
 namespace {
+// Record which powers of the argument appear as multiply-add factors.
+struct factor_trace {
+  unsigned power;
+  unsigned factors;
+
+  constexpr factor_trace(unsigned exponent = 0, unsigned used = 0)
+      : power(exponent), factors(used) {}
+
+  friend constexpr auto operator+(factor_trace a, factor_trace b) -> factor_trace {
+    return {0, a.factors | b.factors};
+  }
+  friend constexpr auto operator*(factor_trace a, factor_trace b) -> factor_trace {
+    return {a.power + b.power, a.factors | b.factors};
+  }
+  friend constexpr auto tag_invoke(polygnition::fma_t, factor_trace a,
+                                   factor_trace factor, factor_trace b) -> factor_trace {
+    return {0, a.factors | factor.factors | b.factors | (1u << factor.power)};
+  }
+};
+
 constexpr polygnition::test::static_quartic static_view{};
 static_assert(poly::evaluate(poly::horner, static_view, 2.) == 20.);
 } // namespace
 
 int main() {
+  ut::test("Horner honors the point domain's multiply-add") = [] {
+    constexpr auto p = poly::polynomial_t<factor_trace, 1>{};
+    constexpr auto x = factor_trace{1};
+    static_assert(p(x).factors == (1u << 1));
+  };
+
   ut::test("horner_int") = [] {
     // p(x) = 1·x³ + 2·x² + 3·x + 4
     // coefficients c₃..c₀ = {1,2,3,4}
