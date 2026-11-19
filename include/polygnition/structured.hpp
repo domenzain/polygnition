@@ -86,6 +86,43 @@ concept opposite_points_evaluable =
      });
 } // namespace detail
 
+// Reduce P(X) modulo X^Stride - a. The coefficient of X^r is the r-th
+// residue polynomial evaluated at a. Only actual residues are evaluated; the
+// result degree is min(degree(P), Stride-1). The coefficient algebra must be
+// closed (scalars and Taylor jets qualify; growing polynomial degrees do not).
+template <int Stride, typename P, typename A>
+  requires(Stride > 0 && detail::extended_polynomial_operand<P>) &&
+          requires {
+            typename detail::coefficient_embedding_t<
+                detail::polynomial_coefficient_t<P>, A>;
+          } &&
+          closed_ring<detail::coefficient_embedding_t<
+              detail::polynomial_coefficient_t<P>, A>> &&
+          detail::horner_evaluable_at<P, A> &&
+          detail::coefficient_liftable_to<
+              detail::coefficient_embedding_t<
+                  detail::polynomial_coefficient_t<P>, A>,
+              detail::eval_result_t<P, A>>
+[[nodiscard]] constexpr auto remainder_binomial(P const &p, A const &a) {
+  constexpr auto kernel = []<typename Source, typename Argument>(
+                              Source const &source, Argument const &argument) {
+    constexpr int degree = detail::polynomial_subject_traits_t<Source>::degree;
+    constexpr int reduced = degree < Stride ? degree : Stride - 1;
+    using R = detail::coefficient_embedding_t<
+        detail::polynomial_coefficient_t<Source>, Argument>;
+    polynomial_t<R, reduced> result{};
+    [&]<std::size_t... I>(std::index_sequence<I...>) {
+      ((result[static_cast<std::size_t>(reduced) - I] =
+            detail::lift_coefficient<R>(
+                detail::evaluate_residue<Stride, static_cast<int>(I)>(
+                    source, argument))),
+       ...);
+    }(std::make_index_sequence<static_cast<std::size_t>(reduced + 1)>{});
+    return result;
+  };
+  return detail::constexpr_lifted<kernel>(p, a);
+}
+
 // TAOCP vol. 2, §4.6.4, eq. (4), pp. 487–488. Evaluate P(x) and P(-x),
 // in that order, from shared even/odd Horner chains.
 // Powers, coefficient embedding, FMA, and argument grading use the same
