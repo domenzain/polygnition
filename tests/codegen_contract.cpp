@@ -39,6 +39,16 @@ polygnition_codegen_literal_chebyshev(double x) {
          poly::literal<13.0>();
 }
 
+template <int N, std::size_t... I>
+[[nodiscard]] consteval auto make_float_literal_impl(std::index_sequence<I...>) {
+  return poly::literal<static_cast<float>(I + 1)...>();
+}
+
+template <int N> [[nodiscard]] consteval auto make_float_literal() {
+  return make_float_literal_impl<N>(
+      std::make_index_sequence<static_cast<std::size_t>(N + 1)>{});
+}
+
 [[nodiscard]] auto close_relative(double a, double b, double tolerance)
     -> bool {
   auto const scale = std::max(1.0, std::max(std::abs(a), std::abs(b)));
@@ -153,6 +163,22 @@ polygnition_codegen_batch_knuth_eve_degree5(double const *xs, double *out,
 }
 
 extern "C" [[gnu::noinline, gnu::used]] void
+polygnition_codegen_batch_automatic_degree20(double const *xs, double *out,
+                                             std::size_t n) {
+  constexpr auto p = make_literal<20>();
+  (void)poly::evaluate(poly::automatic, p, std::span<double const>{xs, n},
+                       std::span<double>{out, n});
+}
+
+extern "C" [[gnu::noinline, gnu::used]] void
+polygnition_codegen_batch_automatic_float_degree20(float const *xs, float *out,
+                                                   std::size_t n) {
+  constexpr auto p = make_float_literal<20>();
+  (void)poly::evaluate(poly::automatic, p, std::span<float const>{xs, n},
+                       std::span<float>{out, n});
+}
+
+extern "C" [[gnu::noinline, gnu::used]] void
 polygnition_codegen_batch_preprocessed_motzkin(double const *xs, double *out,
                                                std::size_t n) {
   constexpr auto p = poly::literal<2.0, -5.0, 7.0, -11.0, 13.0>();
@@ -177,6 +203,7 @@ int main() {
   double const batch_xs[17]{-1.25, -1.0, -0.75, -0.5, -0.25, 0.0,
                             0.25,  0.5,  0.75,  1.0,  1.25, 1.5,
                             1.75,  2.0,  2.25,  2.5,  2.75};
+  double batch_out[17]{};
   double motzkin_out[17]{};
   double knuth_eve_out[17]{};
   double split_real[17]{};
@@ -184,7 +211,15 @@ int main() {
   std::complex<double> complex_aos[17]{};
   std::complex<double> complex_aos_out[17]{};
   double complex_coeff_out[2]{};
+  float batch_xs_f[17]{};
+  float batch_out_f[17]{};
+  for (auto i = std::size_t{}; i < 17; ++i) {
+    batch_xs_f[i] = static_cast<float>(batch_xs[i]);
+  }
   polygnition_codegen_complex_coeff_real_horner(0.875, complex_coeff_out);
+  polygnition_codegen_batch_automatic_degree20(batch_xs, batch_out, 17);
+  polygnition_codegen_batch_automatic_float_degree20(batch_xs_f, batch_out_f,
+                                                     17);
   polygnition_codegen_batch_preprocessed_motzkin(batch_xs, motzkin_out, 17);
   polygnition_codegen_batch_knuth_eve_degree5(batch_xs, knuth_eve_out, 17);
   for (auto i = std::size_t{}; i < 17; ++i) {
@@ -195,6 +230,16 @@ int main() {
   polygnition_codegen_batch_knuth_complex_aos_degree12(
       complex_aos, complex_aos_out, 17);
   for (auto i = std::size_t{}; i < 17; ++i) {
+    auto const expected =
+        poly::evaluate(poly::horner, make_literal<20>(), batch_xs[i]);
+    if (!close_relative(batch_out[i], expected, 1e-12)) {
+      return 10;
+    }
+    auto const expected_f = poly::evaluate(poly::horner, make_float_literal<20>(),
+                                           batch_xs_f[i]);
+    if (!close_relative(batch_out_f[i], expected_f, 1e-5)) {
+      return 13;
+    }
     auto const motzkin_expected = poly::evaluate(
         poly::motzkin, poly::preprocess_motzkin(
                            poly::literal<2.0, -5.0, 7.0, -11.0, 13.0>()),

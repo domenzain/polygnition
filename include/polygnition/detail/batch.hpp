@@ -253,12 +253,13 @@ struct transported_batch_io {
   [[no_unique_address]] Evaluator evaluator;
   Transport transport;
 
+  template <std::size_t J>
   POLYGNITION_DETAIL_ALWAYS_INLINE constexpr void lane(std::size_t i) const {
     using lane_t = batch_argument_t<typename Transport::scalar_argument_type,
                                     static_cast<int>(LaneCount)>;
-    auto const x = transport.template load_lane<lane_t>(i);
+    auto const x = transport.template load_lane<lane_t>(i + (J * LaneCount));
     auto const y = evaluator(x);
-    transport.store_lane(i, y);
+    transport.store_lane(i + (J * LaneCount), y);
   }
 
   POLYGNITION_DETAIL_ALWAYS_INLINE constexpr void scalar(std::size_t i) const {
@@ -283,14 +284,29 @@ evaluate_transport_scalars(Evaluator const &evaluator,
   }
 }
 
-template <std::size_t LaneCount, typename Batch>
+template <typename Batch, std::size_t... J>
+POLYGNITION_DETAIL_ALWAYS_INLINE constexpr void
+evaluate_batch_unrolled_block(Batch const &batch, std::size_t i,
+                              std::index_sequence<J...>) {
+  (batch.template lane<J>(i), ...);
+}
+
+template <std::size_t LaneCount, std::size_t Unroll, typename Batch>
 POLYGNITION_DETAIL_ALWAYS_INLINE constexpr void
 evaluate_batch_blocks(std::size_t size, Batch const &batch) {
+  static_assert(LaneCount > 0, "batch evaluation needs at least one lane");
+  static_assert(Unroll > 0, "batch evaluation needs positive unroll");
   auto i = std::size_t{};
-  for (; i + LaneCount <= size; i += LaneCount)
-    batch.lane(i);
-  for (; i < size; ++i)
+  constexpr auto block = LaneCount * Unroll;
+  for (; i + block <= size; i += block) {
+    evaluate_batch_unrolled_block(batch, i, std::make_index_sequence<Unroll>{});
+  }
+  for (; i + LaneCount <= size; i += LaneCount) {
+    batch.template lane<0>(i);
+  }
+  for (; i < size; ++i) {
     batch.scalar(i);
+  }
 }
 
 template <typename Evaluator, typename Transport>
@@ -324,7 +340,7 @@ template <typename Value, std::size_t Width>
 concept compatible_store_extent = !requires { typename batch_store_extent<Value>; } ||
                                   batch_store_extent<Value>::value == Width;
 
-template <std::size_t LaneCount, typename Evaluator,
+template <std::size_t LaneCount, std::size_t Unroll, typename Evaluator,
           batch_transport Transport>
   requires batch_mappable<Evaluator, Transport>
 [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
@@ -348,14 +364,14 @@ map_batch_transport_impl(Evaluator evaluator, Transport transport) ->
     }
     auto const batch = transported_batch_io<Evaluator, Transport, LaneCount>{
         evaluator, transport};
-    evaluate_batch_blocks<LaneCount>(transport.size(), batch);
+    evaluate_batch_blocks<LaneCount, Unroll>(transport.size(), batch);
     return transport.result();
   } else {
     return evaluate_transport_scalars(evaluator, transport);
   }
 }
 
-template <std::size_t LaneCount, typename Evaluator,
+template <std::size_t LaneCount, std::size_t Unroll, typename Evaluator,
           batch_transport Transport>
   requires batch_mappable<Evaluator, Transport>
 [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
@@ -382,7 +398,7 @@ map_batch_transport(Evaluator evaluator, Transport transport) ->
                     }) {
         if (!std::is_constant_evaluated() && transport.batch_inputs_stable()) {
           if (all_batch_inputs_in_range(evaluator, transport)) {
-            return map_batch_transport_impl<LaneCount>(
+            return map_batch_transport_impl<LaneCount, Unroll>(
                 batch_path_evaluator<
                     Evaluator, scheme_evaluation_path::unchecked>{
                     std::move(evaluator)},
@@ -390,31 +406,31 @@ map_batch_transport(Evaluator evaluator, Transport transport) ->
           }
         }
       }
-      return map_batch_transport_impl<LaneCount>(
+      return map_batch_transport_impl<LaneCount, Unroll>(
           batch_path_evaluator<Evaluator, scheme_evaluation_path::batch>{
               std::move(evaluator)},
           transport);
     } else {
       if (!std::is_constant_evaluated()) {
         if (all_batch_inputs_in_range(evaluator, transport)) {
-          return map_batch_transport_impl<LaneCount>(
+          return map_batch_transport_impl<LaneCount, Unroll>(
               batch_path_evaluator<
                   Evaluator, scheme_evaluation_path::unchecked>{
                   std::move(evaluator)},
               transport);
         }
       }
-      return map_batch_transport_impl<LaneCount>(std::move(evaluator),
+      return map_batch_transport_impl<LaneCount, Unroll>(std::move(evaluator),
                                                          transport);
     }
   } else {
-    return map_batch_transport_impl<LaneCount>(std::move(evaluator),
+    return map_batch_transport_impl<LaneCount, Unroll>(std::move(evaluator),
                                                        transport);
   }
 }
 
 template <typename Algorithm, typename E, batch_transport Transport,
-          std::size_t LaneCount>
+          std::size_t LaneCount, std::size_t Unroll>
 [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
 evaluate_batch_with_transport(Algorithm algorithm, E const &e,
                               Transport transport) ->
@@ -424,25 +440,14 @@ evaluate_batch_with_transport(Algorithm algorithm, E const &e,
                   scheme_prepare(chosen, subject);
                 }) {
     decltype(auto) rep = scheme_prepare(algorithm, e);
-    return map_batch_transport<LaneCount>(
+    return map_batch_transport<LaneCount, Unroll>(
         prepared_evaluator<Algorithm, std::remove_reference_t<decltype(rep)>>{
             algorithm, rep},
         transport);
   } else {
-    return map_batch_transport<LaneCount>(
+    return map_batch_transport<LaneCount, Unroll>(
         subject_evaluator<Algorithm, E>{algorithm, e}, transport);
   }
-}
-
-template <typename Evaluator, batch_transport Transport>
-  requires batch_mappable<Evaluator, Transport>
-[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
-map_batch(Evaluator evaluator, Transport transport) ->
-    typename Transport::result_type {
-  constexpr auto lanes = static_cast<std::size_t>(
-      default_batch_lane_count<typename Transport::scalar_argument_type>());
-  return map_batch_transport<lanes>(
-      evaluator, transport);
 }
 
 } // namespace detail
@@ -497,7 +502,8 @@ tag_invoke(evaluate_t, Algorithm algorithm, E const &e, std::span<X const> xs,
            std::span<R> out) -> std::span<R> {
   return detail::evaluate_batch_with_transport<
       Algorithm, E, detail::contiguous_batch_storage<X, R>,
-      static_cast<std::size_t>(detail::default_batch_lane_count<X>())>(
+      static_cast<std::size_t>(detail::default_batch_lane_count<X>()),
+      static_cast<std::size_t>(detail::default_batch_unroll)>(
       algorithm, e, {.xs = xs, .out = out});
 }
 
@@ -591,6 +597,64 @@ template <typename P, typename Var, typename... Remaining>
   return select_algorithm_for<target::configured, P, Var, Remaining...>();
 }
 
+template <typename P, typename X>
+concept selectable_batch_argument =
+    (coefficient_polynomial_subject<P> && horner_evaluable_at<P, X>) ||
+    (!coefficient_polynomial_subject<P> && selectable_univariate_subject<P> &&
+     requires { typename selection_eval_result_t<P, X>; });
+
+template <target::profile Profile, typename Argument, typename Algorithm,
+          int Lanes, int Unroll>
+struct tuned_batch_plan_t {
+  static_assert(Lanes > 0, "batch plan needs at least one lane");
+  static_assert(Unroll > 0, "batch plan needs positive unroll");
+
+  using argument_type = std::remove_cvref_t<Argument>;
+  using algorithm_type = Algorithm;
+  static constexpr auto target_profile = Profile;
+  static constexpr int lanes = Lanes;
+  static constexpr int unroll = Unroll;
+};
+
+template <target::profile Cpu, typename P, typename X>
+  requires selectable_batch_argument<P, X>
+[[nodiscard]] consteval auto selectable_batch_choice_available() -> bool {
+  using key = batch_selection_key<P, std::remove_cvref_t<X>,
+                                  evaluation_intent::throughput>;
+  using table = typename profile_tuning<Cpu>::table;
+  return try_select_batch_or_native_choice<table, key, P, X>().has_value();
+}
+
+template <target::profile Cpu, typename P, typename X>
+  requires selectable_batch_argument<P, X> &&
+           (selectable_batch_choice_available<Cpu, P, X>())
+[[nodiscard]] consteval auto select_batch_for() {
+  using key = batch_selection_key<P, std::remove_cvref_t<X>,
+                                  evaluation_intent::throughput>;
+  using table = typename profile_tuning<Cpu>::table;
+  constexpr auto choice = select_batch_choice<table, key, P, X>();
+  return tuned_batch_plan_t<Cpu, X,
+                            decltype(strategy_constant<choice.algorithm>()),
+                            choice.lanes, choice.unroll>{};
+}
+
+template <target::profile Cpu, typename P, typename X>
+using selected_batch_t_for = decltype(select_batch_for<Cpu, P, X>());
+
+template <typename P, typename X>
+using selected_batch_t = selected_batch_t_for<target::configured, P, X>;
+
+template <target::profile Cpu, typename P, typename X, typename R>
+concept selectable_batch_output =
+    selectable_batch_argument<P, X> &&
+    (selectable_batch_choice_available<Cpu, P, X>()) &&
+    requires(P const &p, X const &x) {
+      {
+        evaluate(typename selected_batch_t_for<Cpu, P, X>::algorithm_type{}, p,
+                 x)
+      } -> std::convertible_to<R>;
+    };
+
 } // namespace detail
 
 template <target::profile Profile, typename P, typename... Vars>
@@ -599,6 +663,12 @@ using selected_algorithm_t_for =
 
 template <typename P, typename... Vars>
 using selected_algorithm_t = decltype(detail::select_algorithm<P, Vars...>());
+
+template <target::profile Profile, typename P, typename X>
+using selected_batch_t_for = detail::selected_batch_t_for<Profile, P, X>;
+
+template <typename P, typename X>
+using selected_batch_t = selected_batch_t_for<target::configured, P, X>;
 
 template <target::profile Profile, typename P, typename Bound,
           typename... Bounds>
@@ -629,14 +699,18 @@ tag_invoke(error_bound_t, algorithm::tuned_t<Profile>, P const &p,
 }
 
 template <target::profile Profile, typename P, typename X, typename R>
-  requires requires(P const &p, std::span<X const> xs, std::span<R> out) {
-    evaluate(detail::select_throughput_algorithm_for<Profile, P, X>(), p, xs, out);
-  }
-[[nodiscard]] constexpr auto tag_invoke(evaluate_t, algorithm::tuned_t<Profile>,
-                                        P const &p, std::span<X const> xs, std::span<R> out) {
-  return evaluate(detail::select_throughput_algorithm_for<Profile, P, X>(), p, xs, out);
+  requires detail::selectable_batch_output<Profile, P, X, R>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+tag_invoke(evaluate_t, algorithm::tuned_t<Profile>, P const &p,
+           std::span<X const> xs, std::span<R> out) -> std::span<R> {
+  using plan = detail::selected_batch_t_for<Profile, P, X>;
+  return detail::evaluate_batch_with_transport<
+      typename plan::algorithm_type, P,
+      detail::contiguous_batch_storage<X, R>,
+      static_cast<std::size_t>(plan::lanes),
+      static_cast<std::size_t>(plan::unroll)>(typename plan::algorithm_type{},
+                                              p, {.xs = xs, .out = out});
 }
-
 
 namespace detail {
 

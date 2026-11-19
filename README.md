@@ -122,6 +122,54 @@ struct response_t {
 }
 ```
 
+## API sketch
+
+```cpp
+#include <polygnition/arithmetic.hpp>
+#include <polygnition/poly.hpp>
+#include <polygnition/taylor.hpp>
+#include <array>
+#include <span>
+#include <type_traits>
+
+namespace poly = polygnition::polynomial;
+
+constexpr auto static_p = poly::literal<1.0, -2.0, 3.0>();
+auto const runtime_p = poly::polynomial_t{1.0, -2.0, 3.0};
+
+auto const automatic_value = static_p(0.25);
+auto const zen3_value = poly::evaluate(
+    poly::tuned<polygnition::target::profile::x86_amd_zen3>, static_p, 0.25);
+auto const horner_value = poly::evaluate(poly::horner, static_p, 0.25);
+auto const dorn_value = poly::evaluate(poly::dorn<4>, static_p, 0.25);
+auto const estrin_value = poly::evaluate(poly::estrin, static_p, 0.25);
+auto const compensated_value = poly::evaluate(poly::compensated, static_p, 0.25);
+
+static_assert(static_p.coeff<2>() == 1.0); // coefficient of x²
+auto const c1 = static_p.coeff(1);         // coefficient of x¹, or zero out of range
+auto const forward_error_bound = poly::error_bound(static_p, 1.0);
+
+auto const sum = static_p + runtime_p;
+auto const product = static_p * runtime_p;
+auto const derivative = poly::differentiate(static_p);
+
+auto xs = std::array{0.0, 0.25, 0.5, 0.75};
+auto ys = std::array<double, xs.size()>{};
+poly::evaluate(poly::automatic, static_p,
+               poly::batch_input(xs), poly::batch_output(ys)); // named roles
+poly::evaluate(poly::automatic, static_p,
+               std::span<double const>{xs}, std::span<double>{ys}); // raw spans
+
+auto const dividend = poly::polynomial_t{1.0, 0.0, -1.0};
+auto const divisor = poly::polynomial_t{1.0, -1.0};
+auto const [quotient, rem] = poly::divide(dividend, divisor);
+
+constexpr auto expansion = poly::series_expansion<1>(poly::literal<1, 2, 3>(), 2.0);
+static_assert(std::is_same_v<decltype(expansion), poly::taylor_series<double, 1> const>);
+static_assert(expansion.derivative<0>() == 11.0);
+static_assert(expansion.derivative<1>() == 6.0);
+```
+
 ## Evaluation strategies
 
 | Strategy | Use it for |
@@ -172,7 +220,8 @@ even when the source coefficients are no longer in hand.
 Static literals carry their coefficients in the type. At compile time, scalar
 selection searches the tuning table in order and checks evaluator conformance
 only for matching rows. If none qualifies, it checks the subject's native
-strategy. Knuth's recurrence uses the shared indexed fold for its two accumulators.
+strategy. Batch selection also validates the proposed lane width. Knuth's
+recurrence uses the shared indexed fold to carry its two accumulators.
 
 ## Algebra helpers
 

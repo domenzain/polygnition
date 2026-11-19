@@ -4,6 +4,7 @@
 #include <polygnition/arithmetic.hpp>
 #include <limits>
 #include <polygnition/poly.hpp>
+#include <span>
 #include <type_traits>
 
 namespace poly = polygnition::polynomial;
@@ -108,6 +109,11 @@ concept has_selected_algorithm = requires {
   typename poly::selected_algorithm_t<P, Vars...>;
 };
 
+template <typename P, typename X>
+concept has_selected_batch = requires {
+  typename poly::selected_batch_t<P, X>;
+};
+
 template <typename P, typename... Vars>
 concept can_call_polynomial = requires(P const &p, Vars... vars) {
   p(vars...);
@@ -115,6 +121,11 @@ concept can_call_polynomial = requires(P const &p, Vars... vars) {
 
 template <typename P, typename... Vars>
 concept can_call_automatic = poly::automatically_evaluatable<P, Vars...>;
+
+template <typename P, typename X, typename R>
+concept can_call_tuned_batch =
+    poly::evaluatable<decltype(poly::automatic), P, std::span<X const>,
+                      std::span<R>>;
 
 template <typename Algorithm, typename P, typename... Vars>
 concept can_call_explicit = poly::evaluatable<Algorithm, P, Vars...>;
@@ -128,12 +139,21 @@ static_assert(!has_selected_algorithm<scalar_quadratic_t, double, double>);
 static_assert(!has_selected_algorithm<scalar_quadratic_t, unsupported_argument>);
 static_assert(!has_selected_algorithm<multiply_only_polynomial_t,
                                       multiply_only_argument>);
+static_assert(has_selected_batch<scalar_quadratic_t, double>);
+static_assert(!has_selected_batch<scalar_quadratic_t, unsupported_argument>);
+static_assert(!has_selected_batch<multiply_only_polynomial_t,
+                                  multiply_only_argument>);
 static_assert(can_call_polynomial<scalar_quadratic_t, double>);
 static_assert(can_call_polynomial<static_quadratic_t, double>);
 static_assert(!can_call_polynomial<scalar_quadratic_t, unsupported_argument>);
 static_assert(!can_call_polynomial<static_quadratic_t, unsupported_argument>);
 static_assert(!can_call_automatic<scalar_quadratic_t, double, double>);
 static_assert(!can_call_automatic<scalar_quadratic_t, unsupported_argument>);
+static_assert(can_call_tuned_batch<scalar_quadratic_t, double, double>);
+static_assert(!can_call_tuned_batch<scalar_quadratic_t, unsupported_argument,
+                                    unsupported_argument>);
+static_assert(!can_call_tuned_batch<scalar_quadratic_t, double,
+                                    unsupported_argument>);
 static_assert(std::is_same_v<
               poly::selected_algorithm_t<multivariate_quadratic_t, double,
                                          double>,

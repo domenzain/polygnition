@@ -17,6 +17,13 @@ using preprocessed = poly::knuth_eve_preprocessed_t<double, 5>;
 
 static_assert(std::same_as<poly::selected_algorithm_t<preprocessed, double>,
                            poly::algorithm::knuth_eve_t>);
+static_assert(std::same_as<typename poly::selected_batch_t_for<
+                               target::profile::generic, preprocessed,
+                               double>::algorithm_type,
+                           poly::algorithm::knuth_eve_t>);
+static_assert(poly::detail::selectable_batch_output<target::profile::generic,
+                                                    preprocessed, double,
+                                                    double>);
 static_assert(can_call_poly_only_preprocessed<preprocessed, double>);
 } // namespace
 

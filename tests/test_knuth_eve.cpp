@@ -140,6 +140,10 @@ static_assert(can_tuned_evaluate_preprocessed<
 static_assert(!can_tuned_evaluate_preprocessed<
               poly::knuth_eve_preprocessed_t<double, 5>,
               unsupported_preprocessed_argument>);
+static_assert(std::same_as<
+              typename poly::selected_batch_t<
+                  poly::knuth_eve_preprocessed_t<double, 5>, double>::algorithm_type,
+              poly::algorithm::knuth_eve_t>);
 } // namespace
 
 int main() {

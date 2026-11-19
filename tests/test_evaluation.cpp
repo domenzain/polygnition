@@ -850,6 +850,7 @@ int main() {
       p[1].real[j] = 10 + j;
       p[1].imag[j] = 40 - j;
     }
+    static_assert(poly::selected_batch_t<decltype(p), double>::lanes == 1);
     std::array<double, 17> xs{};
     for (std::size_t i = 0; i < xs.size(); ++i)
       xs[i] = static_cast<double>(i + 1);

@@ -27,6 +27,15 @@ static_assert([] {
   constexpr double m = std::numeric_limits<double>::max();
   return poly::evaluate(coffee_lake, poly::polynomial_t{-m, 0., m, m}, 1.) == m;
 }());
+static_assert([] {
+  poly::polynomial_t<double, 80> p{};
+  p.back() = 1.;
+  std::array x{0., 0x1p140, 1.}, y{0., 0., 0.};
+  (void)poly::evaluate(poly::tuned<target::profile::x86_amd_zen3>, p,
+                       poly::batch_input(x), poly::batch_output(y));
+  return y == std::array{1., 1., 1.};
+}());
+
 template <int N, std::size_t... I>
 [[nodiscard]] consteval auto static_floating_poly_impl(std::index_sequence<I...>) {
   return poly::literal<static_cast<double>(I + 1)...>();
@@ -43,6 +52,9 @@ template <target::profile Profile, typename P, typename V, typename Expected>
 inline constexpr bool selects_for =
     std::is_same_v<poly::selected_algorithm_t_for<Profile, P, V>,
                    Expected>;
+
+template <typename Selection>
+concept exposes_unroll = requires { Selection::unroll; };
 
 template <poly::detail::evaluation_intent Intent, typename P, typename V>
 concept selectable_for_generic_intent = requires {
@@ -236,6 +248,22 @@ constexpr auto zen3_only_polynomial =
 static_assert(poly::evaluate(
                   poly::tuned<target::profile::x86_amd_zen3>,
                   zen3_only_polynomial, 2.0, 3.0) == 7.0);
+using float_batch_selection = poly::selected_batch_t_for<
+    target::profile::generic, poly::polynomial_t<float, 20>, float>;
+static_assert(std::is_same_v<typename float_batch_selection::algorithm_type,
+                             poly::algorithm::dorn_t<4>>);
+static_assert(float_batch_selection::lanes ==
+              poly::detail::clamp_batch_lane_count<float>(8));
+static_assert(exposes_unroll<float_batch_selection>);
+static_assert(float_batch_selection::unroll ==
+              poly::detail::selected_batch_t_for<
+                  target::profile::generic, poly::polynomial_t<float, 20>,
+                  float>::unroll);
+static_assert(float_batch_selection::target_profile ==
+              target::profile::generic);
+static_assert(std::same_as<typename float_batch_selection::argument_type,
+                           float>);
+
 using safe_quartic_t = decltype(poly::literal<1.0, 2.0, 3.0, 4.0, 5.0>());
 static_assert(poly::detail::polynomial_subject<safe_quartic_t>);
 static_assert(poly::detail::coefficient_polynomial_subject<safe_quartic_t>);
@@ -301,6 +329,13 @@ constexpr auto safe_quartic_choice =
 static_assert(safe_quartic_choice.has_value());
 static_assert(safe_quartic_choice->strategy ==
               poly::detail::strategy_category::motzkin);
+using safe_quartic_batch_selection =
+    poly::selected_batch_t_for<target::profile::generic, safe_quartic_t, double>;
+static_assert(std::is_same_v<typename safe_quartic_batch_selection::algorithm_type,
+                             poly::algorithm::motzkin_t>);
+static_assert(safe_quartic_batch_selection::lanes ==
+              poly::detail::clamp_batch_lane_count<double>(4));
+
 using zero_static_t = decltype(poly::literal<0.0, 0.0>());
 static_assert(
     poly::detail::static_polynomial_effective_degree<zero_static_t::value>() ==
@@ -382,6 +417,18 @@ static_assert(poly::detail::strategy_conforms<
               poly::detail::algorithm_choice{poly::detail::strategy_category::estrin, 0},
               complex_t<4>, polygnition::lanes<float, 4>>());
 
+using batch_real_selection =
+    poly::selected_batch_t_for<target::profile::generic, floating_t<20>, double>;
+using mixed_precision_real_batch_selection =
+    poly::selected_batch_t_for<target::profile::generic, floating_t<20>, float>;
+static_assert(std::is_same_v<
+              typename mixed_precision_real_batch_selection::algorithm_type,
+              typename batch_real_selection::algorithm_type>);
+static_assert(mixed_precision_real_batch_selection::lanes ==
+              batch_real_selection::lanes);
+static_assert(mixed_precision_real_batch_selection::unroll ==
+              batch_real_selection::unroll);
+
 using split_complex_double = polygnition::split_complex<double>;
 using split_complex_float = polygnition::split_complex<float>;
 using split_complex_lanes4 =
@@ -397,11 +444,37 @@ static_assert(std::same_as<
               poly::detail::compose_value_shape_t<
                   poly::detail::complex_structure::split_complex, float, 4>,
               split_complex_float_lanes4>);
+static_assert(std::is_same_v<poly::detail::batch_argument_t<double, 4>,
+                             polygnition::lanes<double, 4>>);
 static_assert(std::is_same_v<
               poly::detail::eval_result_t<floating_t<12>,
                                           polygnition::lanes<float, 4>>,
               polygnition::lanes<double, 4>>);
+static_assert(poly::detail::batch_strategy_conforms<
+              poly::detail::algorithm_choice{poly::detail::strategy_category::horner, 0},
+              floating_t<12>, float, 4>());
+static_assert(std::is_same_v<
+              poly::detail::batch_argument_t<split_complex_double, 4>,
+              split_complex_lanes4>);
+static_assert(std::is_same_v<
+              poly::detail::batch_argument_t<split_complex_float, 4>,
+              split_complex_float_lanes4>);
+static_assert(std::is_same_v<
+              poly::detail::batch_argument_t<std::complex<double>, 1>,
+              std::complex<double>>);
 static_assert(!poly::detail::lane_composable<std::complex<double>, 4>);
+static_assert(!poly::detail::batch_argument_available<std::complex<double>, 4>);
+using complex_aos_batch_selection = poly::selected_batch_t_for<
+    target::profile::generic, floating_t<12>, std::complex<double>>;
+static_assert(std::is_same_v<typename complex_aos_batch_selection::algorithm_type,
+                             poly::algorithm::knuth_t>);
+static_assert(complex_aos_batch_selection::lanes == 1);
+using split_complex_batch_selection = poly::selected_batch_t_for<
+    target::profile::generic, floating_t<12>, split_complex_double>;
+static_assert(std::is_same_v<typename split_complex_batch_selection::algorithm_type,
+                             poly::algorithm::knuth_t>);
+static_assert(split_complex_batch_selection::lanes ==
+              poly::detail::clamp_batch_lane_count<double>(4));
 static_assert(std::is_same_v<
               poly::detail::eval_result_t<floating_t<12>, split_complex_double>,
               split_complex_double>);
@@ -415,6 +488,23 @@ static_assert(std::is_same_v<
 static_assert(poly::detail::strategy_conforms<
               poly::detail::algorithm_choice{poly::detail::strategy_category::knuth, 0},
               floating_t<12>, split_complex_lanes4>());
+static_assert(poly::detail::batch_strategy_conforms<
+              poly::detail::algorithm_choice{poly::detail::strategy_category::knuth, 0},
+              floating_t<12>, split_complex_double, 4>());
+static_assert(poly::detail::batch_strategy_conforms<
+              poly::detail::algorithm_choice{poly::detail::strategy_category::knuth, 0},
+              floating_t<12>, split_complex_float, 4>());
+static_assert(!poly::detail::batch_strategy_conforms<
+              poly::detail::algorithm_choice{poly::detail::strategy_category::knuth, 0},
+              floating_t<12>, std::complex<double>, 4>());
+
+using split_linear_batch_selection = poly::selected_batch_t_for<
+    target::profile::generic, floating_t<1>, split_complex_double>;
+static_assert(std::is_same_v<typename split_linear_batch_selection::algorithm_type,
+                             poly::algorithm::horner_t>);
+static_assert(split_linear_batch_selection::lanes ==
+              poly::detail::clamp_batch_lane_count<double>(4));
+
 // The first matching Knuth row cannot evaluate a real argument. Continue to
 // Horner, then stop before instantiating the invalid strategy after it.
 namespace lazy_selection {
@@ -429,6 +519,16 @@ using scalar_table = d::tuning_table<
     d::floating_latency_row(0, d::any_degree, invalid_strategy, 0)>;
 static_assert(scalar_table::try_select_valid_choice<scalar_key, subject, double>()
                   ->strategy == d::strategy_category::horner);
+using batch_key = d::batch_selection_key<subject, double,
+                                        poly::evaluation_intent::throughput>;
+using batch_table = d::tuning_table<
+    d::floating_throughput_row(64, 0, d::any_degree,
+                              d::strategy_category::knuth, 0, 1, 4),
+    d::floating_throughput_row(64, 0, d::any_degree,
+                              d::strategy_category::horner, 0, 1, 4),
+    d::floating_throughput_row(64, 0, d::any_degree, invalid_strategy, 0, 1, 4)>;
+static_assert(batch_table::try_select_batch_choice<batch_key, subject, double>()
+                  ->algorithm.strategy == d::strategy_category::horner);
 } // namespace lazy_selection
 
 template <poly::detail::tuning_row Row, poly::detail::evaluation_intent Intent,
@@ -445,7 +545,10 @@ template <poly::detail::tuning_row Row, poly::detail::evaluation_intent Intent,
           Row.var_bits == ElementBits) &&
          Row.shape == poly::detail::coefficient_shape::any &&
          ((Intent == poly::detail::evaluation_intent::throughput &&
-           (Row.lanes == 1 || Row.lanes == 2 || Row.lanes == 4 || Row.lanes == 8)) ||
+           ((Row.lanes == 1 && Row.unroll == 1) ||
+            ((Row.lanes == 2 || Row.lanes == 4 || Row.lanes == 8) &&
+             (Row.unroll == 1 || Row.unroll == 2 || Row.unroll == 4 ||
+              Row.unroll == 8)))) ||
           (Intent == poly::detail::evaluation_intent::latency &&
            Row.lanes == poly::detail::any_lanes));
 }
@@ -646,6 +749,30 @@ static_assert(semantic_rows_are_stable<target::profile::x86_amd_zen3>());
 static_assert(semantic_rows_are_stable<target::profile::x86_amd_zen2>());
 static_assert(semantic_rows_are_stable<target::profile::arm64_generic>());
 
+using zen2_unmeasured_double_batch = poly::selected_batch_t_for<
+    target::profile::x86_amd_zen2, floating_t<20>, double>;
+static_assert(std::same_as<typename zen2_unmeasured_double_batch::algorithm_type,
+                           poly::algorithm::horner_t>);
+static_assert(zen2_unmeasured_double_batch::lanes ==
+              poly::detail::default_batch_lane_count_for<floating_t<20>,
+                                                         double>());
+static_assert(zen2_unmeasured_double_batch::unroll ==
+              poly::detail::default_batch_unroll);
+
+using arm_unmeasured_float_batch = poly::selected_batch_t_for<
+    target::profile::arm64_generic, poly::polynomial_t<float, 4>, float>;
+static_assert(std::same_as<typename arm_unmeasured_float_batch::algorithm_type,
+                           poly::algorithm::horner_t>);
+static_assert(arm_unmeasured_float_batch::unroll ==
+              poly::detail::default_batch_unroll);
+
+using arm_unmeasured_double_batch = poly::selected_batch_t_for<
+    target::profile::arm64_generic, floating_t<12>, double>;
+static_assert(std::same_as<typename arm_unmeasured_double_batch::algorithm_type,
+                           poly::algorithm::horner_t>);
+static_assert(arm_unmeasured_double_batch::unroll ==
+              poly::detail::default_batch_unroll);
+
 template <int N> [[nodiscard]] consteval auto check_degree_selection() {
   using static_floating_t = decltype(static_floating_poly<N>());
   using runtime_floating_t = poly::polynomial_t<double, N>;
@@ -668,6 +795,9 @@ template <int N> [[nodiscard]] consteval auto check_degree_selection() {
   static_assert(selects<static_floating_t, z_t, expected_complex>);
   static_assert(selects<integral_t, z_t, expected_complex>);
   static_assert(selects<modular_t, z_t, expected_complex>);
+  using batch = poly::selected_batch_t_for<target::profile::generic,
+                                            runtime_floating_t, z_t>;
+  static_assert(std::same_as<typename batch::algorithm_type, expected_complex>);
   return true;
 }
 

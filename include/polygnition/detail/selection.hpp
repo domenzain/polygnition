@@ -26,6 +26,16 @@ enum class coefficient_shape : unsigned {
   motzkin_safe,
 };
 
+inline constexpr auto default_batch_unroll = 4;
+
+struct batch_algorithm_choice {
+  algorithm_choice algorithm{};
+  int lanes = 1;
+  int unroll = default_batch_unroll;
+
+  friend constexpr auto operator==(batch_algorithm_choice,
+                                   batch_algorithm_choice) -> bool = default;
+};
 
 struct tuning_row {
   value_category coeff;
@@ -41,6 +51,7 @@ struct tuning_row {
   int lanes = 0;
   coefficient_shape shape = coefficient_shape::any;
   subject_kind subject = subject_kind::any;
+  int unroll = default_batch_unroll;
 };
 
 inline constexpr auto any_degree = 1'000'000;
@@ -386,6 +397,68 @@ template <typename X> [[nodiscard]] consteval auto default_batch_lane_count() {
   return clamp_batch_lane_count<raw_type>(requested);
 }
 
+template <typename P, typename X>
+  requires requires { typename selection_eval_result_t<P, X>; }
+[[nodiscard]] consteval auto default_batch_lane_count_for() {
+  return default_batch_lane_count<selection_eval_result_t<P, X>>();
+}
+
+template <typename P, typename Var, evaluation_intent Intent>
+struct batch_selection_key : selection_key<P, Var, Intent> {
+  using scalar_result_type = selection_eval_result_t<P, Var>;
+
+  static constexpr auto coeff_bits = element_bits_for<scalar_result_type>();
+  static constexpr auto var_bits = element_bits_for<scalar_result_type>();
+};
+
+template <algorithm_choice Choice, typename P, typename X, int LaneCount>
+[[nodiscard]] consteval auto batch_strategy_conforms() -> bool {
+  if constexpr (lane_count_for<X>() != 1 || !requires {
+                  typename selection_eval_result_t<P, X>;
+                }) {
+    return false;
+  } else if constexpr (LaneCount == 1) {
+    // One batch element can itself produce several coefficient lanes.
+    return strategy_conforms<Choice, P, X>();
+  } else if constexpr (lane_count_for<selection_eval_result_t<P, X>>() != 1 ||
+                       !batch_argument_available<X, LaneCount>) {
+    return false;
+  } else if constexpr (!requires {
+                         typename selection_eval_result_t<
+                             P, batch_argument_t<X, LaneCount>>;
+                       }) {
+    return false;
+  } else {
+    using argument_t = batch_argument_t<X, LaneCount>;
+    if constexpr (lane_count_for<selection_eval_result_t<P, argument_t>>() !=
+                  LaneCount) {
+      return false;
+    } else {
+      return strategy_conforms<Choice, P, argument_t>();
+    }
+  }
+}
+
+struct batch_row_selection {
+  using choice_type = batch_algorithm_choice;
+
+  // A batch row supplies the lane count that will be validated below.
+  static constexpr bool match_lanes = false;
+
+  template <tuning_row Row, typename P, typename X>
+  [[nodiscard]] static consteval auto try_row() -> std::optional<choice_type> {
+    constexpr auto choice = algorithm_choice{Row.strategy, Row.stride};
+    constexpr auto requested_lanes =
+        Row.lanes > 0 ? Row.lanes : default_batch_lane_count_for<P, X>();
+    constexpr auto lanes =
+        clamp_batch_lane_count<selection_eval_result_t<P, X>>(requested_lanes);
+    static_assert(lanes > 0, "batch tuning rows must use a positive lane count");
+    if constexpr (batch_strategy_conforms<choice, P, X, lanes>())
+      return choice_type{choice, lanes, Row.unroll};
+    return std::nullopt;
+  }
+};
+
 template <tuning_row... Rows> struct tuning_table {
 private:
   static constexpr std::array<tuning_row, sizeof...(Rows)> rows{Rows...};
@@ -416,6 +489,11 @@ public:
     return try_select<scalar_row_selection, Key, P, Var>();
   }
 
+  template <typename Key, typename P, typename X>
+  [[nodiscard]] static consteval auto try_select_batch_choice()
+      -> std::optional<batch_algorithm_choice> {
+    return try_select<batch_row_selection, Key, P, X>();
+  }
 };
 
 template <typename Table, typename Key, typename P, typename Var>
@@ -443,9 +521,44 @@ template <typename Table, typename Key, typename P, typename Var>
   return strategy_constant<select_valid_choice<Table, Key, P, Var>()>();
 }
 
+template <typename Table, typename Key, typename P, typename X>
+[[nodiscard]] consteval auto try_select_batch_or_native_choice()
+    -> std::optional<batch_algorithm_choice> {
+  constexpr auto choice = Table::template try_select_batch_choice<Key, P, X>();
+  if constexpr (choice.has_value()) {
+    return choice;
+  } else {
+    constexpr auto fallback = try_select_choice<Table, Key, P, X>();
+    if constexpr (!fallback.has_value()) {
+      return std::nullopt;
+    } else {
+      constexpr auto fallback_lanes = default_batch_lane_count_for<P, X>();
+      if constexpr (
+          batch_strategy_conforms<*fallback, P, X, fallback_lanes>()) {
+        return batch_algorithm_choice{*fallback, fallback_lanes,
+                                      default_batch_unroll};
+      } else if constexpr (batch_strategy_conforms<*fallback, P, X, 1>()) {
+        return batch_algorithm_choice{*fallback, 1, default_batch_unroll};
+      } else {
+        return std::nullopt;
+      }
+    }
+  }
+}
+
+template <typename Table, typename Key, typename P, typename X>
+[[nodiscard]] consteval auto select_batch_choice() -> batch_algorithm_choice {
+  constexpr auto choice =
+      try_select_batch_or_native_choice<Table, Key, P, X>();
+  static_assert(choice.has_value(),
+                "no tuned row or native subject strategy can batch-evaluate "
+                "this subject/key with the documented eval_result_t");
+  return *choice;
+}
+
 [[nodiscard]] consteval auto floating_throughput_row(
     int element_bits, int first_degree, int last_degree,
-    strategy_category strategy, int stride, int lanes)
+    strategy_category strategy, int stride, int lanes, int unroll)
     -> tuning_row {
   return tuning_row{.coeff = value_category::floating_real,
                     .var = value_category::floating_real,
@@ -458,7 +571,8 @@ template <typename Table, typename Key, typename P, typename Var>
                     .coeff_bits = element_bits,
                     .var_bits = element_bits,
                     .lanes = lanes,
-                    .subject = subject_kind::ring_polynomial};
+                    .subject = subject_kind::ring_polynomial,
+                    .unroll = unroll};
 }
 
 [[nodiscard]] consteval auto floating_latency_row(
@@ -515,7 +629,8 @@ template <typename Table, typename Key, typename P, typename Var>
 
 [[nodiscard]] consteval auto floating_complex_row(
     evaluation_intent intent, int first_degree, int last_degree,
-    strategy_category strategy, int lanes) -> tuning_row {
+    strategy_category strategy, int lanes,
+    int unroll = default_batch_unroll) -> tuning_row {
   return tuning_row{.coeff = value_category::floating_real,
                     .var = value_category::complex_floating,
                     .storage = storage_category::any,
@@ -527,7 +642,8 @@ template <typename Table, typename Key, typename P, typename Var>
                     .coeff_bits = any_bits,
                     .var_bits = any_bits,
                     .lanes = lanes,
-                    .subject = subject_kind::ring_polynomial};
+                    .subject = subject_kind::ring_polynomial,
+                    .unroll = unroll};
 }
 
 [[nodiscard]] consteval auto integral_complex_row(
@@ -551,7 +667,7 @@ using semantic_tuning_table = tuning_table<
     floating_complex_row(evaluation_intent::latency, 4, any_degree,
                          strategy_category::knuth, any_lanes),
     floating_complex_row(evaluation_intent::throughput, 4, any_degree,
-                         strategy_category::knuth, any_lanes),
+                         strategy_category::knuth, any_lanes, 1),
     integral_complex_row(evaluation_intent::latency, 0, 4,
                          strategy_category::horner),
     integral_complex_row(evaluation_intent::throughput, 0, 4,

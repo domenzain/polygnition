@@ -155,6 +155,10 @@ def check(args, build_dir: Path):
         assembly, "polygnition_codegen_knuth_eve_degree5")
     batch_knuth_eve_degree5 = function_body(
         assembly, "polygnition_codegen_batch_knuth_eve_degree5")
+    batch_automatic_degree20 = function_body(
+        assembly, "polygnition_codegen_batch_automatic_degree20")
+    batch_automatic_float_degree20 = function_body(
+        assembly, "polygnition_codegen_batch_automatic_float_degree20")
     batch_preprocessed_motzkin = function_body(
         assembly, "polygnition_codegen_batch_preprocessed_motzkin")
     batch_knuth_complex_aos_degree12 = function_body(
@@ -219,6 +223,14 @@ def check(args, build_dir: Path):
             "preprocessed Knuth-Eve batch evaluation should lower to packed FMA instructions")
     reject(r"\bcall\b", loop_bodies(batch_knuth_eve_degree5),
            "preprocessed Knuth-Eve batch evaluation should inline the vectorized loop body")
+    require(r"\bvfmadd\w*pd\b.*[xyz]mm", batch_automatic_degree20,
+            "automatic batch evaluation should lower to packed FMA instructions")
+    reject(r"\bcall\b", loop_bodies(batch_automatic_degree20),
+           "automatic batch evaluation should inline the vectorized loop body")
+    require(r"\bvfmadd\w*ps\b.*[xyz]mm", batch_automatic_float_degree20,
+            "automatic float batch evaluation should lower to packed FMA instructions")
+    reject(r"\bcall\b", loop_bodies(batch_automatic_float_degree20),
+           "automatic float batch evaluation should inline the vectorized loop body")
     require(r"\bvfmadd\w*pd\b.*[xyz]mm", batch_preprocessed_motzkin,
             "preprocessed Motzkin batch evaluation should lower to packed FMA instructions")
     reject(r"\bcall\b", loop_bodies(batch_preprocessed_motzkin),

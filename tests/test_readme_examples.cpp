@@ -2,8 +2,11 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <polygnition/arithmetic.hpp>
 #include <polygnition/knuth_eve.hpp>
 #include <polygnition/poly.hpp>
+#include <polygnition/taylor.hpp>
+#include <span>
 #include <type_traits>
 
 namespace poly = polygnition::polynomial;
@@ -65,6 +68,70 @@ int main() {
     ut::expect(std::isfinite(response.h.real()));
     ut::expect(std::isfinite(response.h.imag()));
     ut::expect(std::isfinite(response.magnitude_db));
+  };
+
+  ut::test("readme_api_sketch") = [] {
+    constexpr auto static_p = poly::literal<1.0, -2.0, 3.0>();
+    auto const runtime_p = poly::polynomial_t{1.0, -2.0, 3.0};
+
+    auto const automatic_value = static_p(0.25);
+    auto const zen3_value = poly::evaluate(
+        poly::tuned<polygnition::target::profile::x86_amd_zen3>, static_p,
+        0.25);
+    auto const horner_value = poly::evaluate(poly::horner, static_p, 0.25);
+    auto const dorn_value = poly::evaluate(poly::dorn<4>, static_p, 0.25);
+    auto const estrin_value = poly::evaluate(poly::estrin, static_p, 0.25);
+    auto const compensated_value =
+        poly::evaluate(poly::compensated, static_p, 0.25);
+
+    static_assert(static_p.coeff<2>() == 1.0);
+    auto const c1 = static_p.coeff(1);
+    auto const forward_error_bound = poly::error_bound(static_p, 1.0);
+    auto const selected_error_bound =
+        poly::error_bound(poly::automatic, static_p, 1.0);
+
+    auto const sum = static_p + runtime_p;
+    auto const product = static_p * runtime_p;
+    auto const derivative = poly::differentiate(static_p);
+
+    auto xs = std::array{0.0, 0.25, 0.5, 0.75};
+    auto ys = std::array<double, xs.size()>{};
+    auto zs = std::array<double, xs.size()>{};
+    auto const produced = poly::evaluate(
+        poly::automatic, static_p, std::span<double const>{xs},
+        std::span<double>{ys});
+    auto const descriptor_produced = poly::evaluate(
+        poly::automatic, static_p, poly::batch_input(xs),
+        poly::batch_output(zs));
+
+    auto const dividend = poly::polynomial_t{1.0, 0.0, -1.0};
+    auto const divisor = poly::polynomial_t{1.0, -1.0};
+    auto const [quotient, rem] = poly::divide(dividend, divisor);
+
+    constexpr auto expansion =
+        poly::series_expansion<1>(poly::literal<1, 2, 3>(), 2.0);
+    static_assert(std::is_same_v<decltype(expansion),
+                                 poly::taylor_series<double, 1> const>);
+    static_assert(expansion.derivative<0>() == 11.0);
+    static_assert(expansion.derivative<1>() == 6.0);
+
+    ut::expect(ut::approx(automatic_value, horner_value, 1e-12));
+    ut::expect(ut::approx(zen3_value, horner_value, 1e-12));
+    ut::expect(ut::approx(dorn_value, horner_value, 1e-12));
+    ut::expect(ut::approx(estrin_value, horner_value, 1e-12));
+    ut::expect(ut::approx(compensated_value, horner_value, 1e-12));
+    ut::expect(c1 == -2.0);
+    ut::expect(forward_error_bound > 0.0);
+    ut::expect(selected_error_bound > 0.0);
+    ut::expect(produced.size() == xs.size());
+    ut::expect(descriptor_produced.size() == xs.size());
+    ut::expect(ys[2] == static_p(xs[2]));
+    ut::expect(zs[2] == static_p(xs[2]));
+    ut::expect(quotient == poly::polynomial_t{1.0, 1.0});
+    ut::expect(rem == poly::polynomial_t{0.0});
+    ut::expect(poly::degree(sum) == 2);
+    ut::expect(poly::degree(product) == 4);
+    ut::expect(poly::degree(derivative) == 1);
   };
 
   ut::test("readme_error_bound_examples") = [] {
