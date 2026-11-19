@@ -20,3 +20,9 @@ target_link_libraries(polygnition_option_stress PRIVATE polygnition::polygnition
 if (ENABLE_TESTING)
   add_test(NAME example_option_stress COMMAND polygnition_option_stress)
 endif()
+
+add_executable(polygnition_sensor_filter sensor_filter.cpp)
+target_link_libraries(polygnition_sensor_filter PRIVATE polygnition::polygnition)
+if (ENABLE_TESTING)
+  add_test(NAME example_sensor_filter COMMAND polygnition_sensor_filter)
+endif()
