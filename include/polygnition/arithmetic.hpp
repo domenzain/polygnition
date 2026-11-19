@@ -193,6 +193,43 @@ template <typename P, typename R, int Degree>
 using subject_rebind_t =
     typename polynomial_subject_traits_t<P>::template rebind<R, Degree>;
 
+// TAOCP vol. 2, §4.6, eq. (4) (p. 418). Accumulate terms of equal degree.
+template <typename Result, typename A, typename B, typename Initialize,
+          typename Step>
+[[nodiscard]] constexpr auto graded_convolution(A const &a, B const &b,
+                                                Initialize const &initialize,
+                                                Step const &step) -> Result {
+  constexpr int degree = Result::degree;
+  constexpr int lhs_degree = graded_operand_degree<A>();
+  constexpr int rhs_degree = graded_operand_degree<B>();
+  auto const &lhs = as_graded(a);
+  auto const &rhs = as_graded(b);
+  Result out{};
+  // A full product can sweep each input row with the addends already in place.
+  if constexpr (std::floating_point<typename Result::value_type> && lhs_degree > 0 &&
+                rhs_degree > 0 && degree == lhs_degree + rhs_degree) {
+    for (int d = 0; d <= degree; ++d)
+      initialize(out[coefficient_storage_index(degree, d)], d);
+    for (int i = 0; i <= lhs_degree; ++i) {
+      for (int j = 0; j <= rhs_degree; ++j) {
+        auto &slot = out[coefficient_storage_index(degree, i + j)];
+        slot = step(lhs.coeff(i), rhs.coeff(j), slot);
+      }
+    }
+    return out;
+  }
+  for (int d = 0; d <= degree; ++d) {
+    auto &slot = out[coefficient_storage_index(degree, d)];
+    initialize(slot, d);
+    int const first = std::max(0, d - rhs_degree);
+    int const last = std::min(d, lhs_degree);
+    for (int i = first; i <= last; ++i) {
+      slot = step(lhs.coeff(i), rhs.coeff(d - i), slot);
+    }
+  }
+  return out;
+}
+
 // Algebra is closed over a family of degrees, not one storage specialization.
 // Deduce coefficient results recursively before materializing the outer result.
 // In particular, addition never asks coefficients to support multiplication.
@@ -253,40 +290,17 @@ template <graded_binary_operation Operation, typename A, typename B>
   using result_t = coefficient_operation_t<Operation, A, B>;
   if constexpr (graded_polynomial_operand<A> || graded_polynomial_operand<B>) {
     constexpr int degree = result_t::degree;
-    // TAOCP vol. 2, §4.6, eq. (4) (p. 418). Accumulate terms of equal degree.
     if constexpr (Operation == graded_binary_operation::multiply) {
       // Only visit actual products. Padding is a representation detail and
       // must not add arithmetic (or turn zero padding times infinity into
       // NaN). Default construction already supplies each slot's zero.
-      auto const step = [](auto const &lhs, auto const &rhs, auto const &accum) {
-        auto const product = coefficient_binary_value<Operation>(lhs, rhs);
-        return coefficient_binary_value<graded_binary_operation::add>(accum, product);
-      };
-      constexpr int lhs_degree = graded_operand_degree<A>();
-      constexpr int rhs_degree = graded_operand_degree<B>();
-      auto const &lhs = as_graded(a);
-      auto const &rhs = as_graded(b);
-      result_t out{};
-      // A full floating-point product can sweep whole input rows.
-      if constexpr (std::floating_point<typename result_t::value_type> && lhs_degree > 0 &&
-                    rhs_degree > 0 && degree == lhs_degree + rhs_degree) {
-        for (int i = 0; i <= lhs_degree; ++i) {
-          for (int j = 0; j <= rhs_degree; ++j) {
-            auto &slot = out[coefficient_storage_index(degree, i + j)];
-            slot = step(lhs.coeff(i), rhs.coeff(j), slot);
-          }
-        }
-        return out;
-      }
-      for (int d = 0; d <= degree; ++d) {
-        auto &slot = out[coefficient_storage_index(degree, d)];
-        int const first = std::max(0, d - rhs_degree);
-        int const last = std::min(d, lhs_degree);
-        for (int i = first; i <= last; ++i) {
-          slot = step(lhs.coeff(i), rhs.coeff(d - i), slot);
-        }
-      }
-      return out;
+      return graded_convolution<result_t>(
+          a, b, [](auto &, int) {},
+          [](auto const &lhs, auto const &rhs, auto const &accum) {
+            auto const product = coefficient_binary_value<Operation>(lhs, rhs);
+            return coefficient_binary_value<graded_binary_operation::add>(
+                accum, product);
+          });
     } else {
       auto const &lhs = as_graded(a);
       auto const &rhs = as_graded(b);
@@ -323,6 +337,39 @@ template <graded_binary_operation Operation, typename A, typename B>
     return coefficient_binary_value<Operation>(lhs, rhs);
   };
   return constexpr_lifted<kernel>(a, b);
+}
+
+template <typename A, typename B, typename C>
+using graded_fma_result_t = coefficient_operation_t<
+    graded_binary_operation::add,
+    coefficient_operation_t<graded_binary_operation::multiply, A, B>, C>;
+
+// A single convolution serves ordinary polynomials and truncated series.
+// Multiply the source coefficient types, then accumulate in the result type;
+// lifting both operands to the result degree would incorrectly double it.
+template <typename A, typename B, typename C>
+  requires requires { typename graded_fma_result_t<A, B, C>; }
+[[nodiscard]] constexpr auto graded_fma_value(A const &a, B const &b,
+                                              C const &c)
+    -> graded_fma_result_t<A, B, C> {
+  using result_t = graded_fma_result_t<A, B, C>;
+  if constexpr (graded_polynomial_operand<A> || graded_polynomial_operand<B> ||
+                graded_polynomial_operand<C>) {
+    using R = typename result_t::value_type;
+    auto const &addend = as_graded(c);
+    return graded_convolution<result_t>(
+        a, b,
+        [&addend](auto &slot, int d) {
+          slot = lift_coefficient<R>(addend.coeff(d));
+        },
+        [](auto const &lhs, auto const &rhs, auto const &accum) {
+          return graded_fma_value(lhs, rhs, accum);
+        });
+  } else {
+    return polygnition::fma(lift_coefficient<result_t>(a),
+                            lift_coefficient<result_t>(b),
+                            lift_coefficient<result_t>(c));
+  }
 }
 
 template <typename Result, typename Source, typename Transform>
@@ -545,6 +592,20 @@ template <typename A, typename B>
       detail::graded_binary_operation::multiply, A, B>
 [[nodiscard]] constexpr auto operator*(A const &a, B const &b) {
   return detail::graded_binary<detail::graded_binary_operation::multiply>(a, b);
+}
+
+template <typename A, typename B, typename C>
+  requires(detail::graded_polynomial_operand<A> ||
+           detail::graded_polynomial_operand<B> ||
+           detail::graded_polynomial_operand<C>) &&
+          requires { typename detail::graded_fma_result_t<A, B, C>; }
+[[nodiscard]] constexpr auto tag_invoke(polygnition::fma_t, A const &a,
+                                        B const &b, C const &c) {
+  constexpr auto kernel = []<typename X, typename Y, typename Z>(
+                              X const &x, Y const &y, Z const &z) {
+    return detail::graded_fma_value(x, y, z);
+  };
+  return detail::constexpr_lifted<kernel>(a, b, c);
 }
 
 template <typename P, typename Scalar>

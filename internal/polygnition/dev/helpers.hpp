@@ -27,4 +27,60 @@ constexpr auto iota_poly(T start = T{1}, T step = T{1}) noexcept {
   return poly::polynomial_t<T, N>{a};
 }
 
+
+struct counted_scalar {
+  int value{};
+  inline static int additions = 0;
+  inline static int multiplications = 0;
+
+  counted_scalar() = default;
+  counted_scalar(int v) : value(v) {}
+
+  friend auto operator==(counted_scalar, counted_scalar) -> bool = default;
+
+  friend auto operator+(counted_scalar lhs, counted_scalar rhs)
+      -> counted_scalar {
+    ++additions;
+    return counted_scalar{lhs.value + rhs.value};
+  }
+
+  friend auto operator-(counted_scalar lhs, counted_scalar rhs)
+      -> counted_scalar {
+    return counted_scalar{lhs.value - rhs.value};
+  }
+
+  friend auto operator-(counted_scalar value) -> counted_scalar {
+    return counted_scalar{-value.value};
+  }
+
+  friend auto operator*(counted_scalar lhs, counted_scalar rhs)
+      -> counted_scalar {
+    ++multiplications;
+    return counted_scalar{lhs.value * rhs.value};
+  }
+
+  friend auto operator+=(counted_scalar &lhs, counted_scalar rhs)
+      -> counted_scalar & {
+    lhs = lhs + rhs;
+    return lhs;
+  }
+
+  friend auto operator-=(counted_scalar &lhs, counted_scalar rhs)
+      -> counted_scalar & {
+    lhs = lhs - rhs;
+    return lhs;
+  }
+
+  friend auto operator*=(counted_scalar &lhs, counted_scalar rhs)
+      -> counted_scalar & {
+    lhs = lhs * rhs;
+    return lhs;
+  }
+
+  static void reset_counts() {
+    additions = 0;
+    multiplications = 0;
+  }
+};
+
 } // namespace polygnition::dev

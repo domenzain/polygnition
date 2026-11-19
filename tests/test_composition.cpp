@@ -2,6 +2,7 @@
 #include <boost/ut.hpp>
 #include <complex>
 #include <limits>
+#include <polygnition/dev/helpers.hpp>
 #include <polygnition/arithmetic.hpp>
 #include <type_traits>
 
@@ -73,6 +74,7 @@ static_assert(decltype(energy)::degree == 2);
 static_assert(decltype(energy)::value_type::degree == 2);
 static_assert(energy(2)(3) == 28);
 
+static_assert(polygnition::fma(x, y, energy) == x * y + energy);
 
 } // namespace
 
@@ -102,6 +104,14 @@ int main() {
 
 
   ut::test("convolution_visits_only_existing_products") = [] {
+    using counted = polygnition::dev::counted_scalar;
+    auto const p = poly::polynomial_t<counted, 3>{4, 0, -3, 0};
+    auto const q = poly::polynomial_t<counted, 2>{2, 0, -1};
+    counted::reset_counts();
+    auto const r = p(q);
+    ut::expect(counted::multiplications == 27);
+    ut::expect(counted::additions == 27);
+    ut::expect(r[0].value == 32 && r.back().value == -1);
     auto const infinity = std::numeric_limits<double>::infinity();
     auto const scaled = poly::polynomial_t{infinity, 0.0} * 2.0;
     ut::expect(scaled[0] == infinity && scaled[1] == 0.0);
