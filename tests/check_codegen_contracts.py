@@ -56,6 +56,18 @@ def reject(pattern: str, text: str, message: str):
         raise AssertionError(message)
 
 
+def instruction_mnemonics(text: str) -> list[str]:
+    mnemonics = []
+    for line in text.splitlines():
+        line = line.split("#", 1)[0].split("//", 1)[0].strip()
+        if not line or line.startswith(".") or line.endswith(":"):
+            continue
+        match = re.match(r"([A-Za-z][A-Za-z0-9_.]*)\b", line)
+        if match is not None:
+            mnemonics.append(match.group(1).lower())
+    return mnemonics
+
+
 def check_function_body_parser():
     for label in ["probe", "_probe"]:
         for end in [f".size {label}, .-{label}", "# -- End function",
@@ -94,6 +106,12 @@ def check(args, build_dir: Path):
     run([*asm_command, args.source, "-o", str(asm_path)])
 
     assembly = asm_path.read_text()
+    composed = function_body(assembly, "polygnition_codegen_composed_chebyshev")
+    literal = function_body(assembly, "polygnition_codegen_literal_chebyshev")
+    reject(r"\b(call|j[a-z]+)\b", composed,
+           "compile-time composition should leave only straight-line evaluation")
+    if instruction_mnemonics(composed) != instruction_mnemonics(literal):
+        raise AssertionError("composition no longer matches literal instruction shape")
     automatic_degree12 = function_body(assembly, "polygnition_codegen_automatic_degree12")
     static_bridge_degree20 = function_body(
         assembly, "polygnition_codegen_static_bridge_degree20")

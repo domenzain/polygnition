@@ -150,4 +150,16 @@ struct fma_t {
 
 inline constexpr fma_t fma{};
 
+template <typename T>
+concept ring_ops = std::semiregular<T> && requires(T a, T b) {
+  T{};
+  { a + b } -> std::convertible_to<T>;
+  { a - b } -> std::convertible_to<T>;
+  { -a } -> std::convertible_to<T>;
+  { a * b } -> std::convertible_to<T>;
+};
+
+template <typename T>
+concept closed_ring = std::regular<T> && ring_ops<T>;
+
 } // namespace polygnition

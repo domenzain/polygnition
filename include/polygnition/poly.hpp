@@ -364,6 +364,38 @@ template <typename A, typename B>
 using coefficient_join_t = typename coefficient_join<
     std::remove_cvref_t<A>, std::remove_cvref_t<B>>::type;
 
+// A substitution starts with a constant in the argument's algebra. Ordinary
+// degrees can grow; a quotient algebra keeps its truncation order, recursively.
+template <typename T, bool = coefficient_polynomial_subject<T>>
+struct constant_shape {
+  using type = std::remove_cvref_t<T>;
+};
+
+template <typename T> struct constant_shape<T, true> {
+  using traits = polynomial_subject_traits_t<T>;
+  static constexpr int degree = [] {
+    if constexpr (requires { traits::grading::order; })
+      return traits::grading::order;
+    else
+      return 0;
+  }();
+  using type = typename traits::template rebind<
+      typename constant_shape<typename traits::coefficient_type>::type, degree>;
+};
+
+template <typename T> using constant_shape_t = typename constant_shape<T>::type;
+
+template <typename Coeff, typename Var>
+  requires coefficient_polynomial_subject<Var> &&
+           (!requires { polynomial_subject_traits_t<Var>::grading::order; })
+struct coefficient_embedding_impl<
+    Coeff, Var,
+    std::void_t<decltype(std::declval<Coeff>() *
+                         std::declval<constant_shape_t<Var>>())>> {
+  using type =
+      decltype(std::declval<Coeff>() * std::declval<constant_shape_t<Var>>());
+};
+
 template <typename Coeff, typename Var>
 using coefficient_embedding_t =
     typename coefficient_embedding_traits<std::remove_cvref_t<Coeff>,

@@ -1,11 +1,27 @@
 #include "codegen_bridge.hpp"
 #include <cmath>
+#include <polygnition/arithmetic.hpp>
 #include <utility>
 
 namespace poly = polygnition::polynomial;
 using polygnition_codegen::make_literal;
 
 static_assert(sizeof(static_degree20_t) == 1);
+
+// Substitution must disappear just like hand-written literal coefficients.
+extern "C" __attribute__((noinline)) double
+polygnition_codegen_composed_chebyshev(double x) {
+  constexpr auto composed =
+      poly::literal<4, 0, -3, 0>()(poly::literal<2, 0, -1>());
+  static_assert(std::is_empty_v<decltype(composed)>);
+  return poly::evaluate(poly::horner, composed, x);
+}
+
+extern "C" __attribute__((noinline)) double
+polygnition_codegen_literal_chebyshev(double x) {
+  return poly::evaluate(poly::horner, poly::literal<32, 0, -48, 0, 18, 0, -1>(),
+                        x);
+}
 
 extern "C" [[gnu::noinline, gnu::used]] double
 polygnition_codegen_automatic_degree12(double x) {
@@ -27,6 +43,9 @@ polygnition_codegen_static_bridge_degree20(double x) {
 int main() {
   double const xs[6]{-1.25, -0.5, 0.0, 0.25, 0.875, 1.5};
   for (auto const x : xs) {
+    if (polygnition_codegen_composed_chebyshev(x) !=
+        polygnition_codegen_literal_chebyshev(x))
+      return 20;
     auto const automatic_degree12 = polygnition_codegen_automatic_degree12(x);
     auto const horner_degree20 = polygnition_codegen_horner_degree20(x);
     auto const static_bridge_degree20 =

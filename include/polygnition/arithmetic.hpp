@@ -138,11 +138,15 @@ template <typename A, typename B>
 using graded_result_subject_t = typename graded_result_subject<
     std::remove_cvref_t<A>, std::remove_cvref_t<B>>::type;
 
-enum class graded_binary_operation { add, subtract };
+enum class graded_binary_operation { add, subtract, multiply };
 
 template <typename A, typename B, graded_binary_operation Operation>
 [[nodiscard]] consteval auto graded_result_degree() -> int {
-  return std::max(graded_operand_degree<A>(), graded_operand_degree<B>());
+  if constexpr (Operation == graded_binary_operation::multiply) {
+    return graded_operand_degree<A>() + graded_operand_degree<B>();
+  } else {
+    return std::max(graded_operand_degree<A>(), graded_operand_degree<B>());
+  }
 }
 
 template <typename A, typename B, typename R, int Degree>
@@ -175,7 +179,11 @@ concept scalar_operation =
      (Operation == graded_binary_operation::subtract &&
       requires(T a, T b) {
         { a - b } -> std::convertible_to<T>;
-      }));
+      }) ||
+     (Operation == graded_binary_operation::multiply && requires(T a, T b) {
+       { a * b } -> std::convertible_to<T>;
+       { a + b } -> std::convertible_to<T>;
+     }));
 
 template <graded_binary_operation Operation, typename A, typename B>
   requires(!graded_polynomial_operand<A> && !graded_polynomial_operand<B>) &&
@@ -209,21 +217,59 @@ template <graded_binary_operation Operation, typename A, typename B>
   using result_t = coefficient_operation_t<Operation, A, B>;
   if constexpr (graded_polynomial_operand<A> || graded_polynomial_operand<B>) {
     constexpr int degree = result_t::degree;
-    auto const &lhs = as_graded(a);
-    auto const &rhs = as_graded(b);
-    result_t out{};
-    for (int d = 0; d <= degree; ++d) {
-      auto &slot = out[coefficient_storage_index(degree, d)];
-      slot = coefficient_binary_value<Operation>(lhs.coeff(d), rhs.coeff(d));
+    // TAOCP vol. 2, §4.6, eq. (4) (p. 418). Accumulate terms of equal degree.
+    if constexpr (Operation == graded_binary_operation::multiply) {
+      // Only visit actual products. Padding is a representation detail and
+      // must not add arithmetic (or turn zero padding times infinity into
+      // NaN). Default construction already supplies each slot's zero.
+      auto const step = [](auto const &lhs, auto const &rhs, auto const &accum) {
+        auto const product = coefficient_binary_value<Operation>(lhs, rhs);
+        return coefficient_binary_value<graded_binary_operation::add>(accum, product);
+      };
+      constexpr int lhs_degree = graded_operand_degree<A>();
+      constexpr int rhs_degree = graded_operand_degree<B>();
+      auto const &lhs = as_graded(a);
+      auto const &rhs = as_graded(b);
+      result_t out{};
+      // A full floating-point product can sweep whole input rows.
+      if constexpr (std::floating_point<typename result_t::value_type> && lhs_degree > 0 &&
+                    rhs_degree > 0 && degree == lhs_degree + rhs_degree) {
+        for (int i = 0; i <= lhs_degree; ++i) {
+          for (int j = 0; j <= rhs_degree; ++j) {
+            auto &slot = out[coefficient_storage_index(degree, i + j)];
+            slot = step(lhs.coeff(i), rhs.coeff(j), slot);
+          }
+        }
+        return out;
+      }
+      for (int d = 0; d <= degree; ++d) {
+        auto &slot = out[coefficient_storage_index(degree, d)];
+        int const first = std::max(0, d - rhs_degree);
+        int const last = std::min(d, lhs_degree);
+        for (int i = first; i <= last; ++i) {
+          slot = step(lhs.coeff(i), rhs.coeff(d - i), slot);
+        }
+      }
+      return out;
+    } else {
+      auto const &lhs = as_graded(a);
+      auto const &rhs = as_graded(b);
+      result_t out{};
+      for (int d = 0; d <= degree; ++d) {
+        auto &slot = out[coefficient_storage_index(degree, d)];
+        slot = coefficient_binary_value<Operation>(lhs.coeff(d), rhs.coeff(d));
+      }
+      return out;
     }
-    return out;
   } else {
     auto const lhs = lift_coefficient<result_t>(a);
     auto const rhs = lift_coefficient<result_t>(b);
     if constexpr (Operation == graded_binary_operation::add) {
       return lhs + rhs;
-    } else {
+    } else if constexpr (Operation == graded_binary_operation::subtract) {
       return lhs - rhs;
+    } else {
+      return lhs * rhs;
     }
   }
 }
@@ -312,4 +358,12 @@ template <typename A, typename B>
   return detail::graded_binary<detail::graded_binary_operation::subtract>(a, b);
 }
 
+template <typename A, typename B>
+  requires detail::graded_binary_operands<
+      detail::graded_binary_operation::multiply, A, B>
+[[nodiscard]] constexpr auto operator*(A const &a, B const &b) {
+  return detail::graded_binary<detail::graded_binary_operation::multiply>(a, b);
+}
+
+static_assert(::polygnition::closed_ring<polynomial_t<double, 0>>);
 } // namespace polygnition::polynomial

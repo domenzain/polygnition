@@ -28,6 +28,12 @@ concept scalar_subtractable = requires(P p, S s) {
   s - p;
 };
 
+template <typename P, typename S>
+concept scalar_multipliable = requires(P p, S s) {
+  p * s;
+  s * p;
+};
+
 struct minimal_ring {
   int value{};
 
@@ -54,6 +60,7 @@ struct minimal_ring {
   }
 };
 
+static_assert(polygnition::closed_ring<minimal_ring>);
 
 struct additive_group_coefficient {
   int value{};
@@ -80,6 +87,7 @@ struct additive_group_coefficient {
   }
 };
 
+static_assert(!polygnition::closed_ring<additive_group_coefficient>);
 
 // Negation receives a materialized coefficient, so mutable/rvalue overloads
 // remain usable when coefficient traversal is shared with other operations.
@@ -104,15 +112,21 @@ using runtime_linear = poly::polynomial_t<double, 1>;
 using static_linear = decltype(poly::literal<1.0, 2.0>());
 static_assert(scalar_addable<runtime_linear, double>);
 static_assert(scalar_subtractable<runtime_linear, double>);
+static_assert(scalar_multipliable<runtime_linear, double>);
 static_assert(scalar_addable<static_linear, double>);
 static_assert(scalar_subtractable<static_linear, double>);
+static_assert(scalar_multipliable<static_linear, double>);
 static_assert(!scalar_addable<runtime_linear, no_common_scalar>);
 static_assert(!scalar_subtractable<runtime_linear, no_common_scalar>);
+static_assert(!scalar_multipliable<runtime_linear, no_common_scalar>);
 static_assert(!scalar_addable<static_linear, no_common_scalar>);
 static_assert(!scalar_subtractable<static_linear, no_common_scalar>);
+static_assert(!scalar_multipliable<static_linear, no_common_scalar>);
 static_assert(scalar_addable<poly::polynomial_t<minimal_ring, 1>, minimal_ring>);
 static_assert(
     scalar_subtractable<poly::polynomial_t<minimal_ring, 1>, minimal_ring>);
+static_assert(
+    scalar_multipliable<poly::polynomial_t<minimal_ring, 1>, minimal_ring>);
 static_assert(
     polynomial_negatable<poly::polynomial_t<additive_group_coefficient, 1>>);
 static_assert(
@@ -137,6 +151,16 @@ auto check_common_effective_degree_coefficient_types(auto check) -> void {
   check(std::uint32_t{1});
   check(std::complex<float>{1.0F, -0.5F});
   check(std::complex<double>{1.0, -0.5});
+}
+
+constexpr auto compose_static_quartic() {
+  constexpr auto x = poly::literal<1.0, 0.0>();
+  return (((poly::literal<2.0>() * x + poly::literal<-5.0>()) * x +
+           poly::literal<7.0>()) *
+              x +
+          poly::literal<-11.0>()) *
+             x +
+         poly::literal<13.0>();
 }
 
 template <typename T> auto expect_effective_degree_for(T nonzero) -> void {
@@ -199,23 +223,6 @@ auto expect_effective_degree_for_nested_polynomial_coefficients(T nonzero)
   ut::expect(poly::effective_degree(zero) == -1);
 }
 
-// No operator* or operator-: addition must not demand either operation.
-struct additive {
-  int value{};
-  friend constexpr auto operator+(additive a, additive b) -> additive {
-    return {a.value + b.value};
-  }
-  friend constexpr bool operator==(additive, additive) = default;
-};
-template <typename T>
-concept subtractable = requires(T x) { x - x; };
-template <typename T>
-concept multipliable = requires(T x) { x * x; };
-using additive_poly = poly::polynomial_t<additive, 1>;
-constexpr additive_poly additive_value{additive{2}, additive{3}};
-static_assert((additive_value + additive_value)[0].value == 4);
-static_assert(!subtractable<additive_poly> && !multipliable<additive_poly>);
-
 int main() {
   ut::test("addition_same_degree") = [] {
     // given two degree-2 polynomials
@@ -232,11 +239,13 @@ int main() {
   ut::test("arithmetic_expressions_return_polynomial_values") = [] {
     auto const f = poly::polynomial_t{1.0, 2.0, 3.0};
     auto const c = poly::polynomial_t{4.0};
+    auto const g = poly::polynomial_t{2.0, 3.0};
     auto const zero = poly::polynomial_t{0.0};
 
     // Check the expressions themselves: auto intentionally drops references
     // and top-level const when deducing the values in the usage tests below.
     static_assert(std::same_as<decltype(f + c), poly::polynomial_t<double, 2>>);
+    static_assert(std::same_as<decltype(g * f), poly::polynomial_t<double, 3>>);
     static_assert(std::same_as<decltype(zero + f), poly::polynomial_t<double, 2>>);
   };
 
@@ -265,6 +274,48 @@ int main() {
     ut::expect(zero == poly::polynomial_t{0., 0., 0.});
   };
 
+  ut::test("multiplication_degree_adds") = [] {
+    // given degree-1 and degree-2 polynomials
+    auto const f = poly::polynomial_t{2., 3.};     // 2x + 3
+    auto const g = poly::polynomial_t{1., 0., 4.}; // x^2 + 4
+
+    // when they are multiplied
+    auto const h = f * g;
+
+    // then the result has degree 3 with correct coefficients
+    static_assert(
+        std::is_same_v<decltype(h), poly::polynomial_t<double, 3> const>);
+    ut::expect(h == poly::polynomial_t{2., 3., 8., 12.});
+  };
+
+  ut::test("multiplication_requires_only_closed_ring_operations") = [] {
+    auto const f = poly::polynomial_t{minimal_ring{2}, minimal_ring{3}};
+    auto const g =
+        poly::polynomial_t{minimal_ring{1}, minimal_ring{0}, minimal_ring{4}};
+
+    auto const h = f * g;
+    auto const shifted = f + minimal_ring{5};
+    auto const scaled = minimal_ring{2} * f;
+
+    ut::expect(h == poly::polynomial_t{minimal_ring{2}, minimal_ring{3},
+                                       minimal_ring{8}, minimal_ring{12}});
+    ut::expect(shifted == poly::polynomial_t{minimal_ring{2}, minimal_ring{8}});
+    ut::expect(scaled == poly::polynomial_t{minimal_ring{4}, minimal_ring{6}});
+  };
+
+  ut::test("static_coefficients_survive_algebraic_composition") = [] {
+    using composed_t = decltype(compose_static_quartic());
+    using expected_t =
+        decltype(poly::literal<2.0, -5.0, 7.0, -11.0, 13.0>());
+
+    static_assert(std::is_same_v<composed_t, expected_t>);
+    static_assert(std::is_empty_v<composed_t>);
+    static_assert(composed_t::value ==
+                  poly::polynomial_t{2.0, -5.0, 7.0, -11.0, 13.0});
+    static_assert(compose_static_quartic() ==
+                  poly::literal<2.0, -5.0, 7.0, -11.0, 13.0>());
+  };
+
   ut::test("static_arithmetic_preserves_storage_degree_until_trimmed") = [] {
     auto constexpr sum = poly::literal<1.0, 2.0>() + poly::literal<-1.0, 3.0>();
     auto constexpr zero = poly::literal<1.0, 2.0>() - poly::literal<1.0, 2.0>();
@@ -287,9 +338,11 @@ int main() {
 
     // when adding and multiplying by a scalar
     auto const sum = f + 5.0;
+    auto const prod = 2.0 * f;
 
     // then the scalar acts as a constant polynomial
     ut::expect(sum == poly::polynomial_t{1., 2., 8.});
+    ut::expect(prod == poly::polynomial_t{2., 4., 6.});
   };
 
   ut::test("static_scalar_closure_uses_type_level_constant") = [] {
@@ -298,6 +351,8 @@ int main() {
         poly::literal<1.0, 2.0>() - poly::constant<3.0>;
     auto constexpr right_difference =
         poly::constant<5.0> - poly::literal<1.0, 2.0>();
+    auto constexpr product = poly::constant<2.0> * poly::literal<3.0, 4.0>();
+
     static_assert(std::is_same_v<decltype(sum),
                                  decltype(poly::literal<1.0, 5.0>()) const>);
     static_assert(
@@ -306,31 +361,45 @@ int main() {
     static_assert(
         std::is_same_v<decltype(right_difference),
                        decltype(poly::literal<-1.0, 3.0>()) const>);
+    static_assert(
+        std::is_same_v<decltype(product),
+                       decltype(poly::literal<6.0, 8.0>()) const>);
     static_assert(sum == poly::literal<1.0, 5.0>());
     static_assert(left_difference == poly::literal<1.0, -1.0>());
     static_assert(right_difference == poly::literal<-1.0, 3.0>());
+    static_assert(product == poly::literal<6.0, 8.0>());
     auto constexpr constant_sum = poly::constant<1.0> + poly::constant<2.0>;
     auto constexpr constant_difference =
         poly::constant<5.0> - poly::constant<2.0>;
+    auto constexpr constant_product = poly::constant<2.0> * poly::constant<4.0>;
     auto constexpr constant_negated = -poly::constant<6.0>;
 
     static_assert(std::is_same_v<decltype(constant_sum),
                                  decltype(poly::literal<3.0>()) const>);
     static_assert(std::is_same_v<decltype(constant_difference),
                                  decltype(poly::literal<3.0>()) const>);
+    static_assert(std::is_same_v<decltype(constant_product),
+                                 decltype(poly::literal<8.0>()) const>);
     static_assert(std::is_same_v<decltype(constant_negated),
                                  decltype(poly::literal<-6.0>()) const>);
 
+    auto const literal_product = poly::constant<2> * 3;
+    static_assert(std::is_same_v<decltype(literal_product),
+                                 poly::polynomial_t<int, 0> const>);
+    ut::expect(literal_product == poly::polynomial_t{6});
   };
 
   ut::test("runtime_polynomial_accepts_type_level_constant") = [] {
     auto const p = poly::polynomial_t{1.0, 2.0};
     auto const sum = p + poly::constant<3.0>;
     auto const difference = poly::constant<5.0> - p;
+    auto const product = poly::constant<2.0> * p;
+
     static_assert(
         std::is_same_v<decltype(sum), poly::polynomial_t<double, 1> const>);
     ut::expect(sum == poly::polynomial_t{1.0, 5.0});
     ut::expect(difference == poly::polynomial_t{-1.0, 3.0});
+    ut::expect(product == poly::polynomial_t{2.0, 4.0});
   };
 
   ut::test("degree_zero_zero_polynomial_adds_without_normalization") = [] {

@@ -37,6 +37,7 @@ polygnition_add_test(test_evaluation)
 polygnition_add_test(test_embedding)
 polygnition_add_test(test_readme_examples)
 polygnition_add_test(test_accuracy_contracts)
+polygnition_add_test(test_composition)
 
 find_package(Python3 COMPONENTS Interpreter)
 
