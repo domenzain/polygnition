@@ -10,6 +10,9 @@
 namespace poly = polygnition::polynomial;
 namespace ut = boost::ut;
 
+template <typename P, typename S>
+concept scalar_divisible = requires(P p, S s) { p / s; };
+
 template <typename P>
 concept polynomial_negatable = requires(P p) { -p; };
 
@@ -373,6 +376,8 @@ int main() {
         poly::constant<5.0> - poly::constant<2.0>;
     auto constexpr constant_product = poly::constant<2.0> * poly::constant<4.0>;
     auto constexpr constant_negated = -poly::constant<6.0>;
+    auto constexpr constant_quotient =
+        poly::constant<6.0> / poly::constant<2.0>;
 
     static_assert(std::is_same_v<decltype(constant_sum),
                                  decltype(poly::literal<3.0>()) const>);
@@ -382,11 +387,17 @@ int main() {
                                  decltype(poly::literal<8.0>()) const>);
     static_assert(std::is_same_v<decltype(constant_negated),
                                  decltype(poly::literal<-6.0>()) const>);
+    static_assert(std::is_same_v<decltype(constant_quotient),
+                                 decltype(poly::literal<3.0>()) const>);
 
     auto const literal_product = poly::constant<2> * 3;
+    auto const literal_quotient = poly::constant<6.0> / 2;
     static_assert(std::is_same_v<decltype(literal_product),
                                  poly::polynomial_t<int, 0> const>);
+    static_assert(std::is_same_v<decltype(literal_quotient),
+                                 poly::polynomial_t<double, 0> const>);
     ut::expect(literal_product == poly::polynomial_t{6});
+    ut::expect(literal_quotient == poly::polynomial_t{3.0});
   };
 
   ut::test("runtime_polynomial_accepts_type_level_constant") = [] {
@@ -487,6 +498,22 @@ int main() {
     constexpr auto b = wrap(C{3});
     static_assert(a != b && poly::same_polynomial(a, b) && poly::same_polynomial(b, a));
     static_assert(!poly::same_polynomial(wrap(L{1, 3}), b));
+  };
+
+  ut::test("scalar_division_preserves_static_degree") = [] {
+    auto const p = poly::polynomial_t{6.0, -3.0, 12.0};
+    auto const q = p / 3;
+    auto constexpr static_q =
+        poly::literal<6.0, -3.0, 12.0>() / poly::constant<3.0>;
+
+    static_assert(
+        std::is_same_v<decltype(q), poly::polynomial_t<double, 2> const>);
+    static_assert(std::is_same_v<decltype(static_q),
+                                 decltype(poly::literal<2.0, -1.0, 4.0>())
+                                     const>);
+    static_assert(!scalar_divisible<poly::polynomial_t<int, 1>, int>);
+    ut::expect(q == poly::polynomial_t{2.0, -1.0, 4.0});
+    static_assert(static_q == poly::literal<2.0, -1.0, 4.0>());
   };
 
 }
