@@ -10,10 +10,19 @@
 namespace poly = polygnition::polynomial;
 namespace ut = boost::ut;
 
+template <typename P>
+concept polynomial_negatable = requires(P p) { -p; };
+
 template <typename P, typename S>
 concept scalar_addable = requires(P p, S s) {
   p + s;
   s + p;
+};
+
+template <typename P, typename S>
+concept scalar_subtractable = requires(P p, S s) {
+  p - s;
+  s - p;
 };
 
 struct minimal_ring {
@@ -43,15 +52,66 @@ struct minimal_ring {
 };
 
 
+struct additive_group_coefficient {
+  int value{};
+
+  friend constexpr auto operator==(additive_group_coefficient,
+                                   additive_group_coefficient)
+      -> bool = default;
+
+  friend constexpr auto operator+(additive_group_coefficient lhs,
+                                  additive_group_coefficient rhs)
+      -> additive_group_coefficient {
+    return {lhs.value + rhs.value};
+  }
+
+  friend constexpr auto operator-(additive_group_coefficient lhs,
+                                  additive_group_coefficient rhs)
+      -> additive_group_coefficient {
+    return {lhs.value - rhs.value};
+  }
+
+  friend constexpr auto operator-(additive_group_coefficient value)
+      -> additive_group_coefficient {
+    return {-value.value};
+  }
+};
+
+
+// Negation receives a materialized coefficient, so mutable/rvalue overloads
+// remain usable when coefficient traversal is shared with other operations.
+struct mutable_negation_coefficient {
+  int value{};
+  constexpr auto operator-() & -> mutable_negation_coefficient {
+    return {-value};
+  }
+  constexpr auto operator-() && -> mutable_negation_coefficient {
+    return {-value};
+  }
+};
+constexpr auto mutable_negation_input =
+    poly::polynomial_t<mutable_negation_coefficient, 1>{
+        mutable_negation_coefficient{2}, mutable_negation_coefficient{3}};
+static_assert((-mutable_negation_input)[0].value == -2);
+static_assert((-mutable_negation_input)[1].value == -3);
+
 struct no_common_scalar {};
 
 using runtime_linear = poly::polynomial_t<double, 1>;
 using static_linear = decltype(poly::literal<1.0, 2.0>());
 static_assert(scalar_addable<runtime_linear, double>);
+static_assert(scalar_subtractable<runtime_linear, double>);
 static_assert(scalar_addable<static_linear, double>);
+static_assert(scalar_subtractable<static_linear, double>);
 static_assert(!scalar_addable<runtime_linear, no_common_scalar>);
+static_assert(!scalar_subtractable<runtime_linear, no_common_scalar>);
 static_assert(!scalar_addable<static_linear, no_common_scalar>);
+static_assert(!scalar_subtractable<static_linear, no_common_scalar>);
 static_assert(scalar_addable<poly::polynomial_t<minimal_ring, 1>, minimal_ring>);
+static_assert(
+    scalar_subtractable<poly::polynomial_t<minimal_ring, 1>, minimal_ring>);
+static_assert(
+    polynomial_negatable<poly::polynomial_t<additive_group_coefficient, 1>>);
 auto check_common_effective_degree_coefficient_types(auto check) -> void {
   check(1.0F);
   check(1.0);
@@ -178,6 +238,17 @@ int main() {
     ut::expect(h == poly::polynomial_t{1., 2., 7.});
   };
 
+  ut::test("negation_and_subtraction") = [] {
+    // given a degree-2 polynomial
+    auto const f = poly::polynomial_t{2., -1., 5.};
+
+    // when it is negated and added
+    auto const zero = f + (-f);
+
+    // then the result is the zero polynomial
+    ut::expect(zero == poly::polynomial_t{0., 0., 0.});
+  };
+
   ut::test("scalar_lifts_to_constant_polynomial") = [] {
     // given a degree-2 polynomial and a scalar
     auto const f = poly::polynomial_t{1., 2., 3.};
@@ -191,22 +262,43 @@ int main() {
 
   ut::test("static_scalar_closure_uses_type_level_constant") = [] {
     auto constexpr sum = poly::literal<1.0, 2.0>() + poly::constant<3.0>;
+    auto constexpr left_difference =
+        poly::literal<1.0, 2.0>() - poly::constant<3.0>;
+    auto constexpr right_difference =
+        poly::constant<5.0> - poly::literal<1.0, 2.0>();
     static_assert(std::is_same_v<decltype(sum),
                                  decltype(poly::literal<1.0, 5.0>()) const>);
+    static_assert(
+        std::is_same_v<decltype(left_difference),
+                       decltype(poly::literal<1.0, -1.0>()) const>);
+    static_assert(
+        std::is_same_v<decltype(right_difference),
+                       decltype(poly::literal<-1.0, 3.0>()) const>);
     static_assert(sum == poly::literal<1.0, 5.0>());
+    static_assert(left_difference == poly::literal<1.0, -1.0>());
+    static_assert(right_difference == poly::literal<-1.0, 3.0>());
     auto constexpr constant_sum = poly::constant<1.0> + poly::constant<2.0>;
+    auto constexpr constant_difference =
+        poly::constant<5.0> - poly::constant<2.0>;
+    auto constexpr constant_negated = -poly::constant<6.0>;
 
     static_assert(std::is_same_v<decltype(constant_sum),
                                  decltype(poly::literal<3.0>()) const>);
+    static_assert(std::is_same_v<decltype(constant_difference),
+                                 decltype(poly::literal<3.0>()) const>);
+    static_assert(std::is_same_v<decltype(constant_negated),
+                                 decltype(poly::literal<-6.0>()) const>);
 
   };
 
   ut::test("runtime_polynomial_accepts_type_level_constant") = [] {
     auto const p = poly::polynomial_t{1.0, 2.0};
     auto const sum = p + poly::constant<3.0>;
+    auto const difference = poly::constant<5.0> - p;
     static_assert(
         std::is_same_v<decltype(sum), poly::polynomial_t<double, 1> const>);
     ut::expect(sum == poly::polynomial_t{1.0, 5.0});
+    ut::expect(difference == poly::polynomial_t{-1.0, 3.0});
   };
 
   ut::test("degree_zero_zero_polynomial_adds_without_normalization") = [] {

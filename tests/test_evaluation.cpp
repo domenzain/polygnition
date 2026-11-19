@@ -8,7 +8,7 @@
 #include <type_traits>
 #include <utility>
 #include <polygnition/dev/helpers.hpp>
-#include <polygnition/poly.hpp>
+#include <polygnition/arithmetic.hpp>
 
 namespace poly = polygnition::polynomial;
 namespace dev = polygnition::dev;
@@ -122,6 +122,9 @@ struct factor_trace {
 
 constexpr polygnition::test::static_quartic static_view{};
 static_assert(poly::evaluate(poly::horner, static_view, 2.) == 20.);
+constexpr polygnition::test::read_only_line line_view{};
+static_assert(-line_view == poly::literal<-3., -1.>());
+
 struct fma_only_value {
   double value{};
 

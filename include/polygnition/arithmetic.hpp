@@ -73,6 +73,18 @@ template <typename T> [[nodiscard]] consteval auto graded_operand_degree() -> in
   return polynomial_subject_traits_t<graded_view_t<T>>::degree;
 }
 
+template <typename R, graded_polynomial_operand Operand>
+[[nodiscard]] constexpr auto graded_coefficient_as(Operand const &operand,
+                                                   int coefficient_degree)
+    -> R {
+  using operand_type = std::remove_cvref_t<Operand>;
+  constexpr int static_degree = polynomial_subject_traits_t<operand_type>::degree;
+  if (coefficient_degree < 0 || coefficient_degree > static_degree) {
+    return R{};
+  }
+  return lift_coefficient<R>(operand.coeff(coefficient_degree));
+}
+
 template <typename A, typename B, bool AGraded = graded_polynomial_operand<A>,
           bool BGraded = graded_polynomial_operand<B>>
 struct graded_result_subject;
@@ -96,7 +108,9 @@ template <typename A, typename B>
 using graded_result_subject_t = typename graded_result_subject<
     std::remove_cvref_t<A>, std::remove_cvref_t<B>>::type;
 
-template <typename A, typename B>
+enum class graded_binary_operation { add, subtract };
+
+template <typename A, typename B, graded_binary_operation Operation>
 [[nodiscard]] consteval auto graded_result_degree() -> int {
   return std::max(graded_operand_degree<A>(), graded_operand_degree<B>());
 }
@@ -105,53 +119,64 @@ template <typename A, typename B, typename R, int Degree>
 using graded_result_t = typename graded_result_subject_t<A, B>::template rebind<
     R, Degree>;
 
+template <typename P, typename R, int Degree>
+using subject_rebind_t =
+    typename polynomial_subject_traits_t<P>::template rebind<R, Degree>;
+
 // Algebra is closed over a family of degrees, not one storage specialization.
 // Deduce coefficient results recursively before materializing the outer result.
 // In particular, addition never asks coefficients to support multiplication.
-template <typename A, typename B,
+template <graded_binary_operation Operation, typename A, typename B,
           typename = void>
 struct coefficient_operation {};
 
-template <typename A, typename B>
+template <graded_binary_operation Operation, typename A, typename B>
 using coefficient_operation_t =
-    typename coefficient_operation<std::remove_cvref_t<A>,
+    typename coefficient_operation<Operation, std::remove_cvref_t<A>,
                                    std::remove_cvref_t<B>>::type;
 
-template <typename T>
+template <graded_binary_operation Operation, typename T>
 concept scalar_operation =
     std::semiregular<T> &&
-    requires(T a, T b) { { a + b } -> std::convertible_to<T>; };
+    ((Operation == graded_binary_operation::add &&
+      requires(T a, T b) {
+        { a + b } -> std::convertible_to<T>;
+      }) ||
+     (Operation == graded_binary_operation::subtract &&
+      requires(T a, T b) {
+        { a - b } -> std::convertible_to<T>;
+      }));
 
-template <typename A, typename B>
+template <graded_binary_operation Operation, typename A, typename B>
   requires(!graded_polynomial_operand<A> && !graded_polynomial_operand<B>) &&
           requires { typename coefficient_join_t<A, B>; } &&
-          scalar_operation<coefficient_join_t<A, B>> &&
+          scalar_operation<Operation, coefficient_join_t<A, B>> &&
           coefficient_liftable_to<coefficient_join_t<A, B>, A> &&
           coefficient_liftable_to<coefficient_join_t<A, B>, B>
-struct coefficient_operation<A, B> {
+struct coefficient_operation<Operation, A, B> {
   using type = coefficient_join_t<A, B>;
 };
 
-template <typename A, typename B>
+template <graded_binary_operation Operation, typename A, typename B>
   requires(graded_polynomial_operand<A> || graded_polynomial_operand<B>) &&
           requires {
-            typename coefficient_operation_t<
+            typename coefficient_operation_t<Operation,
                                              graded_operand_coefficient_t<A>,
                                              graded_operand_coefficient_t<B>>;
           }
-struct coefficient_operation<A, B> {
+struct coefficient_operation<Operation, A, B> {
   using coefficient_type =
-      coefficient_operation_t<graded_operand_coefficient_t<A>,
+      coefficient_operation_t<Operation, graded_operand_coefficient_t<A>,
                               graded_operand_coefficient_t<B>>;
   using type = graded_result_t<A, B, coefficient_type,
-                               graded_result_degree<A, B>()>;
+                               graded_result_degree<A, B, Operation>()>;
 };
 
-template <typename A, typename B>
-  requires requires { typename coefficient_operation_t<A, B>; }
+template <graded_binary_operation Operation, typename A, typename B>
+  requires requires { typename coefficient_operation_t<Operation, A, B>; }
 [[nodiscard]] constexpr auto coefficient_binary_value(A const &a, B const &b)
-    -> coefficient_operation_t<A, B> {
-  using result_t = coefficient_operation_t<A, B>;
+    -> coefficient_operation_t<Operation, A, B> {
+  using result_t = coefficient_operation_t<Operation, A, B>;
   if constexpr (graded_polynomial_operand<A> || graded_polynomial_operand<B>) {
     constexpr int degree = result_t::degree;
     auto const &lhs = as_graded(a);
@@ -159,37 +184,86 @@ template <typename A, typename B>
     result_t out{};
     for (int d = 0; d <= degree; ++d) {
       auto &slot = out[coefficient_storage_index(degree, d)];
-      slot = coefficient_binary_value(lhs.coeff(d), rhs.coeff(d));
+      slot = coefficient_binary_value<Operation>(lhs.coeff(d), rhs.coeff(d));
     }
     return out;
   } else {
     auto const lhs = lift_coefficient<result_t>(a);
     auto const rhs = lift_coefficient<result_t>(b);
-    return lhs + rhs;
+    if constexpr (Operation == graded_binary_operation::add) {
+      return lhs + rhs;
+    } else {
+      return lhs - rhs;
+    }
   }
 }
 
-template <typename A, typename B>
+template <graded_binary_operation Operation, typename A, typename B>
 concept graded_binary_operands =
     (graded_polynomial_operand<A> || graded_polynomial_operand<B>) &&
-    requires { typename coefficient_operation_t<A, B>; };
+    requires { typename coefficient_operation_t<Operation, A, B>; };
 
-template <typename A, typename B>
-  requires graded_binary_operands<A, B>
+template <graded_binary_operation Operation, typename A, typename B>
+  requires graded_binary_operands<Operation, A, B>
 [[nodiscard]] constexpr auto graded_binary(A const &a, B const &b) {
   constexpr auto kernel = []<typename Lhs, typename Rhs>(Lhs const &lhs,
                                                          Rhs const &rhs) {
-    return coefficient_binary_value(lhs, rhs);
+    return coefficient_binary_value<Operation>(lhs, rhs);
   };
   return constexpr_lifted<kernel>(a, b);
 }
 
+template <typename Result, typename Source, typename Transform>
+  requires graded_polynomial_operand<Source>
+[[nodiscard]] constexpr auto transform_graded_value(
+    Source const &source, Transform const &transform) -> Result {
+  using R = typename Result::value_type;
+  constexpr int degree = Result::degree;
+  auto const &graded = as_graded(source);
+  Result out{};
+  for (int d = 0; d <= degree; ++d) {
+    out[coefficient_storage_index(degree, d)] =
+        transform(graded_coefficient_as<R>(graded, d));
+  }
+  return out;
+}
+
+template <typename P>
+  requires graded_polynomial_operand<P> &&
+           requires(graded_operand_coefficient_t<P> coeff) {
+             { -coeff } -> std::convertible_to<graded_operand_coefficient_t<P>>;
+           }
+[[nodiscard]] constexpr auto negate_polynomial_like(P const &p) {
+  using operand_type = std::remove_cvref_t<P>;
+  using R = graded_operand_coefficient_t<operand_type>;
+  constexpr int result_degree = graded_operand_degree<operand_type>();
+  using result_t = subject_rebind_t<operand_type, R, result_degree>;
+  constexpr auto kernel = []<typename Value>(Value const &value) {
+    return transform_graded_value<result_t>(value, std::negate<>{});
+  };
+  return constexpr_lifted<kernel>(p);
+}
+
 } // namespace detail
 
+template <typename P>
+  requires requires(P const &p) { detail::negate_polynomial_like(p); }
+[[nodiscard]] constexpr auto operator-(P const &p) {
+  return detail::negate_polynomial_like(p);
+}
+
 template <typename A, typename B>
-  requires detail::graded_binary_operands<A, B>
+  requires detail::graded_binary_operands<detail::graded_binary_operation::add,
+                                          A, B>
 [[nodiscard]] constexpr auto operator+(A const &a, B const &b) {
-  return detail::graded_binary(a, b);
+  return detail::graded_binary<detail::graded_binary_operation::add>(a, b);
+}
+
+template <typename A, typename B>
+  requires detail::graded_binary_operands<
+      detail::graded_binary_operation::subtract, A, B>
+[[nodiscard]] constexpr auto operator-(A const &a, B const &b) {
+  return detail::graded_binary<detail::graded_binary_operation::subtract>(a, b);
 }
 
 } // namespace polygnition::polynomial
