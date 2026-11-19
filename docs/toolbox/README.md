@@ -117,6 +117,89 @@ composition. Grading pays when it avoids enough unwanted terms.
 This is why Taylor truncation belongs in the algebra and its FMA operation.
 It should not require a second hand-written version of every evaluator.
 
-## Reproduce the figures
+## Applied example: a causal sensor smoother
 
-Run `uv run --with matplotlib python benchmark/plot_toolbox.py` to redraw the checked-in measurements.
+A sensor stream needs a cheap noise smoother, a predictable delay, and a way to
+inspect attenuation before choosing a sampling or decimation scheme. Cascade two
+three-sample averages:
+
+```cpp
+#include <polygnition/arithmetic.hpp>
+
+namespace poly = polygnition::polynomial;
+constexpr auto average = poly::literal<1.0/3, 1.0/3, 1.0/3>();
+constexpr auto filter = average * average;
+// H(z) = (1 + z + z²)² / 9, with z = exp(-iω).
+```
+
+The [complete runnable example](../../examples/sensor_filter.cpp) uses this same
+filter throughout. Its [companion explanation](../../examples/sensor_filter.md)
+spells out coefficient order and boundary conventions.
+
+| Application question | API fragment | Why it belongs here |
+| --- | --- | --- |
+| What does cascading do? | Static literals and polynomial multiplication | Convolution of the taps is multiplication of the transfer polynomials. |
+| What response does the filter have? | `prepare(knuth_unit_circle, ...)` and split-complex batches | The frequency grid explicitly supplies the unit-circle relation. |
+| How does it compare with one average? | `geometric_sum<3>` | The boxcar has equal coefficients, so the sum's structure is available directly. |
+| What survives a two-phase split? | `residue_coefficients<2, 0/1>` | Even and odd taps reconstruct `E(z²) + z O(z²)`. |
+| What enters the opposite alias band? | `evaluate_opposite_points` | Shared residue evaluation gives both `H(z)` and `H(-z)`. |
+| How much delay does it introduce? | A complex `dual` passed through Horner | Supplying `dz/dω = -i z` gives `dH/dω`, then delay is `-Im((dH/dω)/H)`. |
+| Does ordinary evaluation meet its estimate? | `error_bound(horner, ...)` | A separate long-double power sum checks the stored coefficients at the actual rounded point. |
+| What changes with periodic boundaries? | Multiplication and `remainder_binomial<4>(..., 1.0)` | Reduction modulo z⁴−1 implements four-point circular convolution and is checked against a direct sum. |
+
+![Filter response and group delay](figures/sensor_response.svg)
+
+The cascade doubles the attenuation in decibels relative to one average and has
+a two-sample group delay wherever its response is nonzero. The zero at `2π/3`
+makes the delay quotient undefined; the plot shows the limiting delay with an
+open marker. The opposite-point curve exposes the alias-band response. The
+specialized recurrence uses a unit-norm promise, while computed sine and cosine
+coordinates only satisfy it to rounding accuracy. The example measures that
+small discrepancy and checks its response independently.
+
+![Causal smoothing, aligned reference, and residuals](figures/sensor_trace.svg)
+
+On this deterministic trace, noise-only RMS falls from **0.027045 to 0.014162**
+(about 48%). That is measured by filtering the known clean and noisy traces and
+subtracting their outputs. The larger residual around the pulse is smoothing
+distortion; aligning the clean reference by two samples does not remove it.
+The time-domain plot starts with zero history. The circular-convolution check
+uses periodic boundaries as a separate model, rather than silently wrapping
+the plotted trace.
+
+Only the used feature headers are included by the example. The atlas introduces
+no new dependency or umbrella include into the library.
+
+## Reproduce and inspect
+
+Build with a C++23 compiler supported by the library, CMake, and Ninja. Enable the
+benchmark targets explicitly; they do not require Google Benchmark. The atlas
+generators are excluded from the default build, even with `BENCHMARK=ON`:
+
+```sh
+cmake -S . -B build-atlas -G Ninja -DBENCHMARK=ON -DENABLE_TESTING=ON
+cmake --build build-atlas --target toolbox_landscape toolbox_accuracy toolbox_grading polygnition_sensor_filter
+mkdir -p output/toolbox-atlas
+./build-atlas/benchmark/toolbox_landscape > output/toolbox-atlas/performance.csv
+./build-atlas/benchmark/toolbox_accuracy output/toolbox-atlas/accuracy
+./build-atlas/benchmark/toolbox_grading > output/toolbox-atlas/grading.csv
+./build-atlas/examples/polygnition_sensor_filter output/toolbox-atlas/applied
+uv run --with matplotlib python benchmark/plot_toolbox.py --data output/toolbox-atlas --output output/toolbox-atlas/figures
+```
+
+Run the timing probe on an otherwise idle machine. Strategies run in fixed order,
+so thermal or clock drift can bias later rows despite repeated samples; the
+results should be checked with independent runs before tuning. The source records compiler,
+CPU, effective feature flags, type widths, seed, batch size, repeat count,
+checksum, and maximum spot-check error. A loose degree/type-scaled tolerance
+checks the first 64 outputs of each row; the raw maximum errors are retained.
+The separate accuracy datasets state their reference floors. The checked-in environment additionally
+records the exact compile commands and target profile. `--quick` and `--medium`
+are shorter smoke measurements, not substitutes for the plotted full run.
+
+To redraw the checked-in data alone, run `uv run --with matplotlib python benchmark/plot_toolbox.py`.
+Every figure is available as editable SVG and a PNG preview. The generators are
+[toolbox_landscape.cpp](../../benchmark/toolbox_landscape.cpp),
+[toolbox_accuracy.cpp](../../benchmark/toolbox_accuracy.cpp), and
+[toolbox_grading.cpp](../../benchmark/toolbox_grading.cpp); rendering lives in
+[plot_toolbox.py](../../benchmark/plot_toolbox.py).

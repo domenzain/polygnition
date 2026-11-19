@@ -266,7 +266,67 @@ def representations(data, output):
     save(fig, output, "representations")
 
 
-FIGURES = {f.__name__: f for f in [performance, throughput, grading, conditioning, representations]}
+def sensor_response(data, output):
+    values = rows(data / "applied" / "frequency.csv")
+    x = np.array([number(r, "normalized_frequency") for r in values])
+    fig, axes = plt.subplots(1, 2, figsize=(12.5, 6.8))
+    fig.subplots_adjust(left=0.085, right=0.96, top=0.77, bottom=0.21, wspace=0.29)
+    for key, label, color, style in [("moving_average_gain_db", "One 3-sample average", ORANGE, "--"),
+                                    ("gain_db", "Two cascaded averages · H(z)", BLUE, "-"),
+                                    ("alias_pair_gain_db", "Opposite point · H(−z)", PURPLE, ":")]:
+        axes[0].plot(x, [number(r, key) for r in values], label=label, color=color, linestyle=style)
+    axes[0].set(ylim=(-80, 3), title="Multiplication becomes filter cascading", ylabel="Gain (dB)")
+    axes[0].legend(loc="lower left", fontsize=9)
+    delay = np.array([number(r, "group_delay_samples") for r in values])
+    finite_delay = delay[np.isfinite(delay)]
+    if len(finite_delay) == 0 or np.any(np.abs(finite_delay - 2) > 1e-8):
+        raise ValueError("Sensor delay differs from the checked linear-phase result")
+    axes[1].plot(x, delay, color=GREEN, linewidth=2.3)
+    axes[1].set(ylim=(1.7, 2.3), title="A Taylor jet measures the causal delay", ylabel="Group delay (samples)")
+    axes[1].axvline(2/3, color=MUTED, linewidth=1, linestyle=":")
+    axes[1].plot([2/3], [2], marker="o", markersize=8, markerfacecolor="white", markeredgecolor=GREEN)
+    axes[1].annotate("Undefined at the zero of H\n(limit: 2 samples)", (2/3, 2.01), xytext=(0.43, 2.18),
+                      fontsize=10, color=INK, arrowprops={"arrowstyle": "-", "color": MUTED})
+    for ax in axes:
+        ax.set(xlabel="Normalized frequency ω / π", xlim=(0, 1))
+        ax.grid(True, which="major")
+    title(fig, "One filter, several useful ways to evaluate it",
+          "H(z) = (1 + z + z²)² / 9, with z = exp(−iω). A positive polynomial exponent represents a sample delay.",
+          "Prepared split-complex batches produce the response; even/odd residues produce H(z) and H(−z); a complex dual supplies dH/dω.\n"
+          "The unit-circle relation is explicitly promised. Plotting clips gains below −80 dB; group delay is masked at response zeros.")
+    save(fig, output, "sensor_response")
+
+
+def sensor_trace(data, output):
+    values = rows(data / "applied" / "signal.csv")
+    sample = np.array([number(r, "sample") for r in values])
+    clean, noisy, filtered, delayed = [np.array([number(r, k) for r in values])
+                                        for k in ["clean", "noisy", "filtered", "ideal_delayed"]]
+    fig, axes = plt.subplots(2, 1, figsize=(12.5, 8), gridspec_kw={"height_ratios": [1.7, 1]})
+    fig.subplots_adjust(left=0.085, right=0.96, top=0.76, bottom=0.17, hspace=0.44)
+    axes[0].plot(sample, noisy, color="#aab5bd", linewidth=1.1, label="Noisy input")
+    axes[0].plot(sample, delayed, color=INK, linestyle="--", linewidth=1.5, label="Clean reference delayed by 2 samples")
+    axes[0].plot(sample, filtered, color=BLUE, linewidth=2, label="Causal filtered output")
+    axes[0].axvspan(0, 4, color=GRID, alpha=0.7)
+    axes[0].set(ylabel="Sensor units", title="Noise falls; fast features are also smoothed", xlim=(0, sample[-1]))
+    residual = filtered-delayed
+    axes[1].plot(sample, noisy-clean, color=ORANGE, linewidth=1.3, label="Input noise")
+    axes[1].plot(sample, residual, color=BLUE, linewidth=1.7, label="Output minus delayed clean reference")
+    axes[1].axhline(0, color=MUTED, linewidth=0.7)
+    axes[1].axvspan(0, 4, color=GRID, alpha=0.7)
+    axes[1].set(xlabel="Sample index", ylabel="Residual (sensor units)", xlim=(0, sample[-1]))
+    for ax in axes:
+        ax.grid(True, which="major")
+        ax.legend(loc="upper right", fontsize=9, ncol=2)
+    title(fig, "Smoothing reduces noise and softens fast features",
+          "The reference is shifted by the known two-sample delay. Remaining transient error is distortion, not an alignment mistake.",
+          "Deterministic synthetic trace; zero initial history (gray region). The residual includes filtered noise and smoothing distortion.\n"
+          "Circular convolution is a separate boundary model, checked by reducing the signal/filter polynomial product modulo z⁴ − 1.")
+    save(fig, output, "sensor_trace")
+
+
+FIGURES = {f.__name__: f for f in [performance, throughput, grading, conditioning,
+                                   representations, sensor_response, sensor_trace]}
 
 
 def main():

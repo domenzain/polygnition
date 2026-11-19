@@ -26,6 +26,14 @@ static_assert(same_value == p(2.0));
 
 Coefficients are stored in mathematical order: `c_n, c_{n-1}, ..., c_0`.
 
+Explore the [measured toolbox atlas](docs/toolbox/README.md) for plots across
+polynomial degrees, scalar types, real and complex points, conditioning, and
+Taylor grading. Its [sensor-filter example](examples/sensor_filter.md) connects
+prepared evaluation, polynomial algebra, geometric sums, polyphase decomposition,
+differentiation, and circular convolution in one application.
+For structured sequences `x*ω^k`, [cyclic simultaneous evaluation](docs/cyclic.md)
+shares one binomial remainder and a small Fourier transform across the points.
+
 ## Why care this much about polynomial evaluation?
 
 Because in the hot paths below, the polynomial is not a line item. It is the
