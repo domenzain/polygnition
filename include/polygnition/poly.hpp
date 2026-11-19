@@ -186,11 +186,29 @@ enum class storage_category : unsigned {
   static_pack,
 };
 
+enum class subject_kind : unsigned {
+  any,
+  ring_polynomial,
+  graded_series,
+};
+
 struct extend_grading {
   static constexpr int priority = 0;
 };
 
-template <typename Coefficient, int Degree, storage_category Storage>
+template <int Order> struct truncate_grading {
+  static_assert(Order >= 0, "truncated grading order must be non-negative");
+  static constexpr int priority = 1;
+  static constexpr int order = Order;
+};
+
+template <typename Grading>
+concept truncating_grading = requires {
+  { Grading::order } -> std::convertible_to<int>;
+};
+
+template <typename Coefficient, int Degree, storage_category Storage,
+          subject_kind Kind = subject_kind::ring_polynomial>
 struct polynomial_subject_defaults {
   using coefficient_type = Coefficient;
 
@@ -199,11 +217,13 @@ struct polynomial_subject_defaults {
   template <typename R, int D> using rebind = polynomial_t<R, D>;
   using grading = extend_grading;
 
+  static constexpr auto kind = Kind;
 };
 
 } // namespace detail
 
-using detail::extend_grading, detail::polynomial_subject_defaults, detail::storage_category;
+using detail::extend_grading, detail::polynomial_subject_defaults, detail::storage_category,
+    detail::subject_kind, detail::truncate_grading;
 
 template <typename T, int N>
 struct polynomial_subject_traits<polynomial_t<T, N>>
@@ -235,6 +255,7 @@ concept polynomial_subject = requires {
       std::convertible_to<int>;
   { polynomial_subject_traits_t<T>::storage } ->
       std::convertible_to<storage_category>;
+  { polynomial_subject_traits_t<T>::kind } -> std::convertible_to<subject_kind>;
 };
 
 template <typename T>
@@ -410,6 +431,19 @@ struct coefficient_embedding_impl<
 };
 
 template <typename Coeff, typename Var>
+  requires coefficient_polynomial_subject<Var> &&
+           requires { polynomial_subject_traits_t<Var>::grading::order; }
+struct coefficient_embedding_impl<
+    Coeff, Var,
+    std::void_t<typename coefficient_embedding_traits<
+        Coeff, polynomial_coefficient_t<Var>>::type>> {
+  using traits = polynomial_subject_traits_t<Var>;
+  using type = typename traits::template rebind<
+      typename coefficient_embedding_traits<
+          Coeff, polynomial_coefficient_t<Var>>::type,
+      traits::degree>;
+};
+template <typename Coeff, typename Var>
 using coefficient_embedding_t =
     typename coefficient_embedding_traits<std::remove_cvref_t<Coeff>,
                                           std::remove_cvref_t<Var>>::type;
@@ -471,8 +505,10 @@ concept custom_coefficient_lift =
 template <typename A, typename B>
 concept same_grading_family =
     coefficient_polynomial_subject<A> && coefficient_polynomial_subject<B> &&
-    std::same_as<typename polynomial_subject_traits_t<A>::grading,
-                 typename polynomial_subject_traits_t<B>::grading>;
+    (std::same_as<typename polynomial_subject_traits_t<A>::grading,
+                  typename polynomial_subject_traits_t<B>::grading> ||
+     (truncating_grading<typename polynomial_subject_traits_t<A>::grading> &&
+      truncating_grading<typename polynomial_subject_traits_t<B>::grading>));
 
 template <typename Return, typename Coeff>
 [[nodiscard]] consteval auto coefficient_liftable_to_impl() -> bool {
@@ -486,7 +522,10 @@ template <typename Return, typename Coeff>
     if constexpr (same_grading_family<return_type, coeff_type>) {
       constexpr int source_degree =
           polynomial_subject_traits_t<coeff_type>::degree;
-      constexpr bool degree_fits = source_degree <= target_traits::degree;
+      constexpr bool degree_fits =
+          truncating_grading<typename target_traits::grading>
+              ? source_degree >= target_traits::degree
+              : source_degree <= target_traits::degree;
       return degree_fits &&
              coefficient_liftable_to_impl<
                  component_t, polynomial_coefficient_t<coeff_type>>();

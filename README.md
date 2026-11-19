@@ -149,6 +149,13 @@ value or reference. Built-in polynomial types additionally provide
 `polynomial_subject_traits` describes subject metadata and does not customize
 ordinary coefficient access.
 
+## Taylor series
+
+`polygnition/taylor.hpp` exposes `poly::taylor_series<T, Order>` and the common
+first-order alias `poly::dual<T>`. Coefficients are normalized Taylor
+coefficients, stored high-to-low: `[a_N, ..., a_1, value]`, where
+`a_k = f⁽ᵏ⁾(x) / k!`.
+
 ## Add it to a CMake project
 
 ```cmake

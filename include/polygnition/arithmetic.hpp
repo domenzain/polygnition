@@ -151,6 +151,24 @@ template <typename R, graded_polynomial_operand Operand>
   return lift_coefficient<R>(operand.coeff(coefficient_degree));
 }
 
+template <typename T>
+using operand_grading_t = typename polynomial_subject_traits_t<
+    graded_view_t<T>>::grading;
+
+template <typename A, typename B>
+[[nodiscard]] consteval auto left_grading_wins() -> bool {
+  using a_grading = operand_grading_t<A>;
+  using b_grading = operand_grading_t<B>;
+  if constexpr (a_grading::priority != b_grading::priority) {
+    return a_grading::priority > b_grading::priority;
+  } else if constexpr (truncating_grading<a_grading> &&
+                       truncating_grading<b_grading>) {
+    return a_grading::order <= b_grading::order;
+  } else {
+    return true;
+  }
+}
+
 template <typename A, typename B, bool AGraded = graded_polynomial_operand<A>,
           bool BGraded = graded_polynomial_operand<B>>
 struct graded_result_subject;
@@ -167,7 +185,9 @@ struct graded_result_subject<A, B, false, true> {
 
 template <typename A, typename B>
 struct graded_result_subject<A, B, true, true> {
-  using type = polynomial_subject_traits_t<A>;
+  using type = std::conditional_t<left_grading_wins<A, B>(),
+                                  polynomial_subject_traits_t<A>,
+                                  polynomial_subject_traits_t<B>>;
 };
 
 template <typename A, typename B>
@@ -178,7 +198,10 @@ enum class graded_binary_operation { add, subtract, multiply };
 
 template <typename A, typename B, graded_binary_operation Operation>
 [[nodiscard]] consteval auto graded_result_degree() -> int {
-  if constexpr (Operation == graded_binary_operation::multiply) {
+  using grading = typename graded_result_subject_t<A, B>::grading;
+  if constexpr (truncating_grading<grading>) {
+    return grading::order;
+  } else if constexpr (Operation == graded_binary_operation::multiply) {
     return graded_operand_degree<A>() + graded_operand_degree<B>();
   } else {
     return std::max(graded_operand_degree<A>(), graded_operand_degree<B>());
@@ -193,7 +216,8 @@ template <typename P, typename R, int Degree>
 using subject_rebind_t =
     typename polynomial_subject_traits_t<P>::template rebind<R, Degree>;
 
-// TAOCP vol. 2, §4.6, eq. (4) (p. 418). Accumulate terms of equal degree.
+// TAOCP vol. 2, §4.6 eq. (4) and §4.7 eq. (2). The result degree bounds the
+// convolution for both full polynomial products and truncated series products.
 template <typename Result, typename A, typename B, typename Initialize,
           typename Step>
 [[nodiscard]] constexpr auto graded_convolution(A const &a, B const &b,

@@ -3,7 +3,7 @@
 #include <complex>
 #include <limits>
 #include <polygnition/dev/helpers.hpp>
-#include <polygnition/arithmetic.hpp>
+#include <polygnition/taylor.hpp>
 #include <type_traits>
 
 namespace poly = polygnition::polynomial;
@@ -76,6 +76,25 @@ static_assert(energy(2)(3) == 28);
 
 static_assert(polygnition::fma(x, y, energy) == x * y + energy);
 
+constexpr poly::dual<line> symbolic_seed{line{0, 1}, line{1, 0}};
+constexpr auto symbolic_jet = t3(symbolic_seed);
+static_assert(symbolic_jet.coeff(0) == t3);
+static_assert(poly::same_polynomial(symbolic_jet.derivative<1>(),
+                                    poly::differentiate(t3)));
+static_assert(poly::same_polynomial(energy(symbolic_seed).coeff(0),
+                                    energy(line{1, 0})));
+
+// Truncation is an algebraic rule; inner polynomial degrees still grow.
+constexpr poly::taylor_series<line, 2> a{line{1, 0}, line{0, 1}, line{1, 1}};
+constexpr poly::dual<line> b{line{2, 1}, line{1, 0}};
+static_assert(std::same_as<std::remove_cvref_t<decltype(a * b)>,
+                           poly::dual<poly::polynomial_t<int, 2>>>);
+static_assert(polygnition::fma(a, b, b) == a * b + b);
+static_assert(polygnition::fma(b, b, a) == b * b + a);
+static_assert(!poly::detail::coefficient_liftable_to<
+              poly::taylor_series<double, 2>, poly::dual<double>>);
+static_assert(poly::detail::coefficient_liftable_to<
+              poly::dual<double>, poly::taylor_series<double, 2>>);
 } // namespace
 
 int main() {

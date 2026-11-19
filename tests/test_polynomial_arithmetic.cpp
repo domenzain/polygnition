@@ -3,6 +3,7 @@
 #include <concepts>
 #include <cstdint>
 #include <polygnition/arithmetic.hpp>
+#include <polygnition/taylor.hpp>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -501,6 +502,10 @@ int main() {
     constexpr auto b = wrap(C{3});
     static_assert(a != b && poly::same_polynomial(a, b) && poly::same_polynomial(b, a));
     static_assert(!poly::same_polynomial(wrap(L{1, 3}), b));
+    static_assert(poly::same_polynomial(wrap(poly::dual<L>{L{}, L{0, 3}}),
+                                        wrap(poly::dual<C>{C{}, C{3}})));
+    static_assert(!poly::same_polynomial(wrap(poly::dual<int>{0, 3}),
+                                         wrap(poly::taylor_series<int, 2>{0, 0, 3})));
   };
 
   ut::test("formal_derivative") = [] {

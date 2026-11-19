@@ -1,0 +1,173 @@
+#include <boost/ut.hpp>
+#include <complex>
+#include <concepts>
+#include <polygnition/dev/helpers.hpp>
+#include <polygnition/taylor.hpp>
+#include <type_traits>
+#include <utility>
+
+namespace poly = polygnition::polynomial;
+namespace dev = polygnition::dev;
+namespace ut = boost::ut;
+
+static_assert(std::is_aggregate_v<poly::taylor_series<double, 0>>);
+static_assert(poly::detail::polynomial_subject<poly::dual<double>>);
+static_assert(poly::detail::coefficient_polynomial_subject<poly::dual<double>>);
+static_assert(poly::detail::graded_polynomial_operand<poly::dual<double>>);
+static_assert(poly::detail::polynomial_subject_traits_t<
+                  poly::dual<double>>::kind ==
+              poly::detail::subject_kind::graded_series);
+static_assert(std::same_as<typename poly::detail::polynomial_subject_traits_t<
+                              poly::dual<double>>::grading,
+                           poly::detail::truncate_grading<1>>);
+
+namespace {
+template <typename A, typename B>
+concept can_add = requires(A a, B b) { a + b; };
+
+template <typename P, typename X>
+concept can_call_at = requires(P p, X x) { p(x); };
+
+template <typename A, typename B>
+concept can_long_divide = requires(A a, B b) { poly::divide(a, b); };
+
+using counted = dev::counted_scalar;
+constexpr auto order_21_series = [] {
+  auto value = poly::taylor_series<double, 21>{};
+  value.template coeff<21>() = 1.0;
+  return value;
+}();
+static_assert(order_21_series.derivative<21>() == 51090942171709440000.0);
+using runtime_quadratic = poly::polynomial_t<double, 2>;
+using static_quadratic = decltype(poly::literal<1.0, 2.0, 3.0>());
+static_assert(can_add<poly::taylor_series<double, 2>,
+                      poly::taylor_series<double, 3>>);
+static_assert(std::same_as<decltype(std::declval<poly::taylor_series<double, 2>>() +
+                                    std::declval<poly::taylor_series<double, 3>>()),
+                           poly::taylor_series<double, 2>>);
+static_assert(can_add<poly::polynomial_t<double, 5>, poly::dual<double>>);
+static_assert(std::same_as<decltype(std::declval<poly::polynomial_t<double, 5>>() +
+                                    std::declval<poly::dual<double>>()),
+                           poly::dual<double>>);
+static_assert(can_add<poly::polynomial_t<double, 1>, poly::dual<double>>);
+static_assert(can_call_at<poly::taylor_series<double, 2>, double>);
+static_assert(poly::automatically_evaluatable<poly::taylor_series<double, 2>,
+                                             double>);
+static_assert(!can_long_divide<poly::dual<double>, poly::dual<double>>);
+static_assert(!can_long_divide<poly::polynomial_t<double, 2>,
+                               poly::dual<double>>);
+} // namespace
+
+int main() {
+  ut::test("derivatives") = [] {
+    auto const f = poly::taylor_series<double, 2>{3.0, 2.0, 1.0}; // d2, d1, value
+    ut::expect(f.derivative<0>() == 1.0);
+    ut::expect(f.derivative<1>() == 2.0);
+    ut::expect(f.derivative<2>() == 6.0);
+
+    auto const [v0, v1, v2] = f.jet();
+    ut::expect(v0 == 1.0);
+    ut::expect(v1 == 2.0);
+    ut::expect(v2 == 6.0);
+  };
+
+  ut::test("call_evaluates_the_local_epsilon_polynomial") = [] {
+    auto constexpr f = poly::taylor_series<double, 2>{3.0, 2.0, 1.0};
+
+    ut::expect(f(0.5) == 2.75);
+    static_assert(poly::literal<3.0, 2.0, 1.0>() == f);
+    static_assert(f == poly::polynomial_t<double, 2>{3.0, 2.0, 1.0});
+  };
+
+  ut::test("multiply_order2") = [] {
+    auto const a = poly::taylor_series<double, 2>{3.0, 2.0, 1.0};
+    auto const b = poly::taylor_series<double, 2>{5.0, 4.0, 2.0};
+    auto const c = a * b;
+    ut::expect(c[2] == 2.0);  // value
+    ut::expect(c[1] == 8.0);  // d1 = a0*b1 + a1*b0
+    ut::expect(c[0] == 19.0); // d2 = a0*b2 + a1*b1 + a2*b0
+  };
+
+  ut::test("multiply_order3") = [] {
+    auto const a = poly::taylor_series<int, 3>{1, 2, 3, 4}; // e^3..value
+    auto const b = poly::taylor_series<int, 3>{2, 1, 0, 1};
+    auto const c = a * b;
+    ut::expect(c[3] == 4);  // value
+    ut::expect(c[2] == 3);  // d1
+    ut::expect(c[1] == 6);  // d2
+    ut::expect(c[0] == 12); // d3
+  };
+
+  ut::test("fma_dual_uses_direct_truncated_multiply_add") = [] {
+    auto const a = poly::dual<counted>{2, 1};
+    auto const b = poly::dual<counted>{4, 3};
+    auto const c = poly::dual<counted>{6, 5};
+
+    counted::reset_counts();
+    auto const got = polygnition::fma(a, b, c);
+
+    ut::expect(got[1].value == 8);
+    ut::expect(got[0].value == 16);
+    ut::expect(counted::multiplications == 3);
+    ut::expect(counted::additions == 3);
+  };
+
+  ut::test("fma_order2_uses_direct_truncated_multiply_add") = [] {
+    auto const a = poly::taylor_series<counted, 2>{3, 2, 1};
+    auto const b = poly::taylor_series<counted, 2>{6, 5, 4};
+    auto const c = poly::taylor_series<counted, 2>{9, 8, 7};
+
+    counted::reset_counts();
+    auto const got = polygnition::fma(a, b, c);
+
+    ut::expect(got[2].value == 11);
+    ut::expect(got[1].value == 21);
+    ut::expect(got[0].value == 37);
+    ut::expect(counted::multiplications == 6);
+    ut::expect(counted::additions == 6);
+  };
+
+  ut::test("scalar_expressions_return_taylor_series_values") = [] {
+    auto const x = poly::dual<double>{1.0, 2.0};
+
+    // Preserve the value category as well as the inferred Taylor policy.
+    static_assert(std::same_as<decltype((3 * x) + 4), poly::dual<double>>);
+    static_assert(std::same_as<decltype(4 - x), poly::dual<double>>);
+  };
+
+  ut::test("scalar_operations_preserve_taylor_series") = [] {
+    auto const x = poly::dual<double>{1.0, 2.0};
+    auto const y = (3 * x) + 4;
+    auto const z = 4 - x;
+    auto const q = x / poly::polynomial_t<double, 0>{2.0};
+
+    static_assert(std::is_same_v<decltype(y), poly::dual<double> const>);
+    static_assert(std::is_same_v<decltype(z), poly::dual<double> const>);
+    static_assert(std::is_same_v<decltype(q), poly::dual<double> const>);
+    ut::expect(y[1] == 10.0);
+    ut::expect(y[0] == 3.0);
+    ut::expect(z[1] == 2.0);
+    ut::expect(z[0] == -1.0);
+    ut::expect(q[1] == 1.0);
+    ut::expect(q[0] == 0.5);
+  };
+
+  ut::test("derivative_preserves_taylor_policy_at_reduced_order") = [] {
+    auto const f = poly::taylor_series<double, 2>{3.0, 2.0, 1.0};
+    auto const df = poly::differentiate(f);
+
+    static_assert(std::is_same_v<decltype(df), poly::dual<double> const>);
+    ut::expect(df[0] == 6.0);
+    ut::expect(df[1] == 2.0);
+  };
+
+  ut::test("deduction_guide_promotes_mixed_coefficients") = [] {
+    auto const mixed = poly::taylor_series{1, 2.5};
+
+    static_assert(std::is_same_v<decltype(mixed),
+                                 poly::taylor_series<double, 1> const>);
+    ut::expect(mixed[1] == 2.5);
+    ut::expect(mixed[0] == 1.0);
+  };
+
+}
