@@ -98,6 +98,7 @@ def check(args, build_dir: Path):
         "-std=c++23",
         "-O3",
         "-march=native",
+        "-DPOLYGNITION_TARGET_PROFILE=0",
         "-I",
         args.include,
     ]

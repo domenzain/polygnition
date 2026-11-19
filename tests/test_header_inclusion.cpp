@@ -5,6 +5,7 @@
 #include <type_traits>
 
 namespace poly = polygnition::polynomial;
+namespace target = polygnition::target;
 namespace ut = boost::ut;
 
 namespace {

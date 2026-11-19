@@ -581,6 +581,48 @@ int main() {
                coefficient_bound);
   };
 
+  ut::test("multivariate bounds preserve the coefficient profile") = [] {
+    using inner = poly::polynomial_t<double, 14>;
+    constexpr auto coefficient = inner{
+        -66.0, 45.0, 95.0, -84.0, -35.0, -70.0, 26.0,  94.0,
+        15.0,  20.0, 66.0, -3.0,  -47.0, -76.0, 24.0};
+    constexpr auto outer = poly::polynomial_t<inner, 0>{coefficient};
+    constexpr auto radius = 1.1;
+    constexpr auto generic_inner = poly::error_bound(
+        poly::tuned<polygnition::target::profile::generic>, coefficient,
+        radius);
+    constexpr auto zen3_inner = poly::error_bound(
+        poly::tuned<polygnition::target::profile::x86_amd_zen3>, coefficient,
+        radius);
+    constexpr auto generic_outer = poly::error_bound(
+        poly::tuned<polygnition::target::profile::generic>, outer, 1.0,
+        radius);
+    constexpr auto zen3_outer = poly::error_bound(
+        poly::tuned<polygnition::target::profile::x86_amd_zen3>, outer, 1.0,
+        radius);
+    constexpr auto generic_value = poly::evaluate(
+        poly::tuned<polygnition::target::profile::generic>, outer, 1.0,
+        radius);
+    constexpr auto zen3_value = poly::evaluate(
+        poly::tuned<polygnition::target::profile::x86_amd_zen3>, outer, 1.0,
+        radius);
+    using generic_algorithm = poly::selected_algorithm_t_for<
+        polygnition::target::profile::generic, inner, double>;
+    using zen3_algorithm = poly::selected_algorithm_t_for<
+        polygnition::target::profile::x86_amd_zen3, inner, double>;
+
+    static_assert(generic_outer == generic_inner);
+    static_assert(zen3_outer == zen3_inner);
+    static_assert(generic_inner ==
+                  poly::error_bound(generic_algorithm{}, coefficient, radius));
+    static_assert(zen3_inner ==
+                  poly::error_bound(zen3_algorithm{}, coefficient, radius));
+    static_assert(generic_value ==
+                  poly::evaluate(generic_algorithm{}, coefficient, radius));
+    static_assert(zen3_value ==
+                  poly::evaluate(zen3_algorithm{}, coefficient, radius));
+  };
+
   ut::test("compensated_mixed_precision_lifts_inputs") = [] {
     constexpr auto p = poly::literal<1.0, -100000000.0, 100000000.0>();
     static_assert(std::is_same_v<decltype(poly::evaluate(poly::compensated, p,

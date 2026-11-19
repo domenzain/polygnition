@@ -9,15 +9,24 @@
 #include <numeric>
 #include <polygnition/dev/helpers.hpp>
 #include <polygnition/poly.hpp>
+#include <polygnition/taylor.hpp>
 #include <ranges>
 #include <type_traits>
 #include <utility>
 
 namespace poly = polygnition::polynomial;
+namespace target = polygnition::target;
 namespace dev = polygnition::dev;
 namespace ut = boost::ut;
 
 namespace {
+constexpr auto coffee_lake = poly::tuned<target::profile::x86_intel_coffee_lake>;
+static_assert(poly::evaluate(coffee_lake, poly::polynomial_t{0x1p-900, 0., 0., 0.},
+                             0x1p600) == 0x1p900);
+static_assert([] {
+  constexpr double m = std::numeric_limits<double>::max();
+  return poly::evaluate(coffee_lake, poly::polynomial_t{-m, 0., m, m}, 1.) == m;
+}());
 template <int N, std::size_t... I>
 [[nodiscard]] consteval auto static_floating_poly_impl(std::index_sequence<I...>) {
   return poly::literal<static_cast<double>(I + 1)...>();
@@ -30,14 +39,207 @@ template <int N> [[nodiscard]] consteval auto static_floating_poly() {
 template <typename P, typename V, typename Expected>
 inline constexpr bool selects = std::is_same_v<poly::selected_algorithm_t<P, V>, Expected>;
 
+template <target::profile Profile, typename P, typename V, typename Expected>
+inline constexpr bool selects_for =
+    std::is_same_v<poly::selected_algorithm_t_for<Profile, P, V>,
+                   Expected>;
+
+template <poly::detail::evaluation_intent Intent, typename P, typename V>
+concept selectable_for_generic_intent = requires {
+  poly::detail::select_algorithm_for<target::profile::generic, Intent, P, V>();
+};
+
 template <int N>
 using floating_t = poly::polynomial_t<double, N>;
 template <int N>
 using complex_t = poly::polynomial_t<std::complex<double>, N>;
 
+
+// A scalar point uses the latency bands. Four independent points use the
+// throughput bands even though both arguments contain the same scalar type.
+static_assert(selects_for<target::profile::generic, floating_t<12>, double, poly::algorithm::horner_t>);
+static_assert(selects_for<target::profile::generic, floating_t<12>, polygnition::lanes<double, 4>,
+                      poly::algorithm::dorn_t<4>>);
+static_assert(selects_for<target::profile::generic, floating_t<20>, double, poly::algorithm::dorn_t<4>>);
+
+template <target::profile SupportedProfile>
+struct profile_only_coefficient {
+  double value{};
+
+  [[nodiscard]] friend constexpr auto tag_invoke(
+      poly::evaluate_t, poly::algorithm::tuned_t<SupportedProfile>,
+      profile_only_coefficient const &coefficient, double x) -> double {
+    return coefficient.value + x;
+  }
+};
+
+template <target::profile SupportedProfile>
+using profile_only_outer_t =
+    poly::polynomial_t<profile_only_coefficient<SupportedProfile>, 0>;
+
+template <target::profile Profile, typename P, typename... Vars>
+concept has_selected_algorithm_for = requires {
+  typename poly::selected_algorithm_t_for<Profile, P, Vars...>;
+};
+
+struct fake_simd {
+  using value_type = double;
+  double value{};
+
+  [[nodiscard]] static constexpr auto size() -> std::size_t { return 4; }
+
+  constexpr fake_simd() = default;
+  constexpr fake_simd(double v) : value{v} {}
+};
+
+[[nodiscard]] constexpr auto operator+(fake_simd a, fake_simd b) -> fake_simd { return {a.value + b.value}; }
+[[nodiscard]] constexpr auto operator-(fake_simd a, fake_simd b) -> fake_simd { return {a.value - b.value}; }
+[[nodiscard]] constexpr auto operator-(fake_simd a) -> fake_simd { return {-a.value}; }
+[[nodiscard]] constexpr auto operator*(fake_simd a, fake_simd b) -> fake_simd { return {a.value * b.value}; }
+
+struct fake_float_simd {
+  using value_type = float;
+  float value{};
+
+  [[nodiscard]] static constexpr auto size() -> std::size_t { return 4; }
+
+  constexpr fake_float_simd() = default;
+  constexpr fake_float_simd(float v) : value{v} {}
+};
+
+[[nodiscard]] constexpr auto operator+(fake_float_simd a, fake_float_simd b) -> fake_float_simd { return {a.value + b.value}; }
+[[nodiscard]] constexpr auto operator-(fake_float_simd a, fake_float_simd b) -> fake_float_simd { return {a.value - b.value}; }
+[[nodiscard]] constexpr auto operator-(fake_float_simd a) -> fake_float_simd { return {-a.value}; }
+[[nodiscard]] constexpr auto operator*(fake_float_simd a, fake_float_simd b) -> fake_float_simd { return {a.value * b.value}; }
+
+static_assert(polygnition::simd_like<fake_simd>);
+static_assert(polygnition::simd_like<fake_float_simd>);
+using split_fake_simd = polygnition::split_complex<fake_simd>;
+static_assert(std::is_same_v<poly::detail::eval_result_t<floating_t<12>,
+                                                         split_fake_simd>,
+                             split_fake_simd>);
+static_assert(poly::detail::strategy_conforms<
+              poly::detail::algorithm_choice{poly::detail::strategy_category::knuth, 0},
+              floating_t<12>, split_fake_simd>());
+static_assert(std::is_same_v<
+              poly::detail::eval_result_t<poly::polynomial_t<long double, 12>,
+                                          split_fake_simd>,
+              split_fake_simd>);
+static_assert(std::is_same_v<
+              poly::detail::eval_result_t<poly::polynomial_t<double, 3>,
+                                          fake_float_simd>,
+              fake_float_simd>);
+static_assert(poly::detail::horner_evaluable_at<
+              poly::polynomial_t<double, 3>, fake_float_simd>);
+using fake_simd_key = poly::detail::selection_key<
+    floating_t<20>, fake_simd, poly::detail::evaluation_intent::throughput>;
+using fake_simd_latency_key = poly::detail::selection_key<
+    floating_t<20>, fake_simd, poly::detail::evaluation_intent::latency>;
+using float_key = poly::detail::selection_key<
+    poly::polynomial_t<float, 20>, float,
+    poly::detail::evaluation_intent::latency>;
+static_assert(fake_simd_key::coeff_bits == 64);
+static_assert(fake_simd_key::var_bits == 64);
+static_assert(fake_simd_key::lanes == 4);
+static_assert(fake_simd_latency_key::intent ==
+              poly::detail::evaluation_intent::latency);
+static_assert(poly::detail::packed_selection_argument<fake_simd>);
+static_assert(poly::detail::packed_selection_argument<split_fake_simd>);
+static_assert(!poly::detail::packed_selection_argument<
+              polygnition::split_complex<double>>);
+static_assert(poly::detail::default_selection_intent_for<fake_simd>() ==
+              poly::detail::evaluation_intent::throughput);
+static_assert(poly::detail::default_selection_intent_for<split_fake_simd>() ==
+              poly::detail::evaluation_intent::throughput);
+static_assert(selectable_for_generic_intent<
+              poly::detail::evaluation_intent::latency, floating_t<20>,
+              fake_simd>);
+static_assert(selectable_for_generic_intent<
+              poly::detail::evaluation_intent::latency, floating_t<20>,
+              split_fake_simd>);
+static_assert(std::is_same_v<
+              decltype(poly::detail::select_algorithm_for<
+                  target::profile::generic,
+                  poly::detail::evaluation_intent::latency, floating_t<20>,
+                  fake_simd>()),
+              poly::algorithm::dorn_t<4>>);
+static_assert(std::is_same_v<
+              decltype(poly::detail::select_algorithm_for<
+                  target::profile::generic,
+                  poly::detail::evaluation_intent::latency, floating_t<20>,
+                  split_fake_simd>()),
+              poly::algorithm::knuth_t>);
+static_assert(std::is_same_v<
+              poly::selected_algorithm_t_for<target::profile::generic,
+                                             floating_t<20>, fake_simd>,
+              decltype(poly::detail::select_algorithm_for<
+                  target::profile::generic,
+                  poly::detail::evaluation_intent::throughput, floating_t<20>,
+                  fake_simd>())>);
+static_assert(std::is_same_v<
+              poly::selected_algorithm_t_for<target::profile::generic,
+                                             floating_t<20>, split_fake_simd>,
+              decltype(poly::detail::select_algorithm_for<
+                  target::profile::generic,
+                  poly::detail::evaluation_intent::throughput, floating_t<20>,
+                  split_fake_simd>())>);
+static_assert(float_key::coeff_bits == 32);
+static_assert(float_key::var_bits == 32);
+static_assert(poly::detail::executable_algorithm<poly::algorithm::horner_t>);
+static_assert(poly::detail::algorithm_selector<poly::algorithm::tuned_t<
+              target::profile::generic>>);
+static_assert(!poly::detail::executable_algorithm<poly::algorithm::tuned_t<
+              target::profile::generic>>);
+using multivariate_inner_t = floating_t<14>;
+using multivariate_outer_t = poly::polynomial_t<multivariate_inner_t, 0>;
+using generic_multivariate_plan = poly::selected_algorithm_t_for<
+    target::profile::generic, multivariate_outer_t, double, double>;
+using zen3_multivariate_plan = poly::selected_algorithm_t_for<
+    target::profile::x86_amd_zen3, multivariate_outer_t, double, double>;
+static_assert(std::same_as<
+              generic_multivariate_plan,
+              poly::algorithm::tuned_t<target::profile::generic>>);
+static_assert(std::same_as<
+              zen3_multivariate_plan,
+              poly::algorithm::tuned_t<target::profile::x86_amd_zen3>>);
+static_assert(std::same_as<
+              poly::selected_algorithm_t_for<target::profile::generic,
+                                             multivariate_inner_t, double>,
+              poly::algorithm::horner_t>);
+static_assert(std::same_as<
+              poly::selected_algorithm_t_for<target::profile::x86_amd_zen3,
+                                             multivariate_inner_t, double>,
+              poly::algorithm::dorn_t<4>>);
+using zen3_only_outer =
+    profile_only_outer_t<target::profile::x86_amd_zen3>;
+using generic_only_outer = profile_only_outer_t<target::profile::generic>;
+static_assert(has_selected_algorithm_for<target::profile::x86_amd_zen3,
+                                         zen3_only_outer, double, double>);
+static_assert(!has_selected_algorithm_for<target::profile::generic,
+                                          zen3_only_outer, double, double>);
+static_assert(has_selected_algorithm_for<target::profile::generic,
+                                         generic_only_outer, double, double>);
+static_assert(!has_selected_algorithm_for<target::profile::x86_amd_zen3,
+                                          generic_only_outer, double, double>);
+static_assert(poly::evaluatable<
+              poly::algorithm::tuned_t<target::profile::x86_amd_zen3>,
+              zen3_only_outer, double, double>);
+static_assert(!poly::evaluatable<
+              poly::algorithm::tuned_t<target::profile::generic>,
+              zen3_only_outer, double, double>);
+static_assert(poly::evaluatable<poly::algorithm::multivariate_horner_t,
+                               zen3_only_outer, double, double> ==
+              (target::configured == target::profile::x86_amd_zen3));
+constexpr auto zen3_only_polynomial =
+    zen3_only_outer{profile_only_coefficient<
+        target::profile::x86_amd_zen3>{4.0}};
+static_assert(poly::evaluate(
+                  poly::tuned<target::profile::x86_amd_zen3>,
+                  zen3_only_polynomial, 2.0, 3.0) == 7.0);
 using safe_quartic_t = decltype(poly::literal<1.0, 2.0, 3.0, 4.0, 5.0>());
 static_assert(poly::detail::polynomial_subject<safe_quartic_t>);
 static_assert(poly::detail::coefficient_polynomial_subject<safe_quartic_t>);
+static_assert(poly::detail::selectable_univariate_subject<safe_quartic_t>);
 static_assert(poly::detail::graded_polynomial_operand<safe_quartic_t>);
 static_assert(poly::detail::polynomial_subject_traits_t<safe_quartic_t>::kind ==
               poly::detail::subject_kind::ring_polynomial);
@@ -78,6 +280,8 @@ static_assert(safe_quartic_preprocessed.beta2 == safe_quartic_beta.beta2);
 static_assert(safe_quartic_preprocessed.beta3 == safe_quartic_beta.beta3);
 static_assert(poly::detail::polynomial_subject<
               decltype(safe_quartic_preprocessed)>);
+static_assert(poly::detail::selectable_univariate_subject<
+              decltype(safe_quartic_preprocessed)>);
 static_assert(!poly::detail::coefficient_polynomial_subject<
               decltype(safe_quartic_preprocessed)>);
 static_assert(!poly::detail::graded_polynomial_operand<
@@ -88,11 +292,32 @@ static_assert(poly::detail::polynomial_subject_traits_t<
 static_assert(std::is_same_v<
               poly::selected_algorithm_t<decltype(safe_quartic_preprocessed), double>,
               poly::algorithm::motzkin_t>);
+using safe_quartic_key = poly::detail::selection_key<
+    safe_quartic_t, double, poly::detail::evaluation_intent::latency>;
+constexpr auto safe_quartic_choice =
+    poly::detail::profile_tuning<target::profile::generic>::table::
+        template try_select_valid_choice<safe_quartic_key, safe_quartic_t,
+                                         double>();
+static_assert(safe_quartic_choice.has_value());
+static_assert(safe_quartic_choice->strategy ==
+              poly::detail::strategy_category::motzkin);
+using zero_static_t = decltype(poly::literal<0.0, 0.0>());
+static_assert(
+    poly::detail::static_polynomial_effective_degree<zero_static_t::value>() ==
+    -1);
+static_assert(poly::detail::selection_subject_traits<zero_static_t>::degree ==
+              -1);
+
 using zero_leading_quartic_t =
     decltype(poly::literal<0.0, 1.0, 2.0, 3.0, 4.0>());
 static_assert(!poly::detail::motzkin_polynomial_is_preprocessable_v<
               zero_leading_quartic_t>);
 static_assert(!poly::detail::motzkin_polynomial_is_safe<zero_leading_quartic_t>());
+using zero_leading_key = poly::detail::selection_key<
+    zero_leading_quartic_t, double, poly::detail::evaluation_intent::latency>;
+static_assert(zero_leading_key::degree == 3);
+static_assert(zero_leading_key::shape ==
+              poly::detail::coefficient_shape::any);
 static_assert(selects<decltype(poly::literal<0.0, 1.0, 2.0, 3.0, 4.0>()),
                       double,
                       poly::selected_algorithm_t<floating_t<3>, double>>);
@@ -104,17 +329,17 @@ static_assert(selects<decltype(poly::literal<1.0, 3.0, 2.0, -100000000.0,
                       poly::selected_algorithm_t<floating_t<4>, double>>);
 static_assert(poly::detail::motzkin_polynomial_is_preprocessable_v<floating_t<4>>);
 static_assert(!poly::detail::motzkin_polynomial_is_safe<floating_t<4>>());
-static_assert(selects< floating_t<1>,
+static_assert(selects_for<target::profile::generic, floating_t<1>,
                           std::complex<double>, poly::algorithm::horner_t>);
-static_assert(selects< floating_t<2>,
+static_assert(selects_for<target::profile::generic, floating_t<2>,
                           std::complex<double>, poly::algorithm::horner_t>);
-static_assert(selects< floating_t<2>,
+static_assert(selects_for<target::profile::generic, floating_t<2>,
                           std::complex<float>, poly::algorithm::horner_t>);
-static_assert(selects< floating_t<3>,
+static_assert(selects_for<target::profile::generic, floating_t<3>,
                           std::complex<double>, poly::algorithm::horner_t>);
-static_assert(selects< floating_t<4>,
+static_assert(selects_for<target::profile::generic, floating_t<4>,
                           std::complex<double>, poly::algorithm::knuth_t>);
-static_assert(selects<
+static_assert(selects_for<target::profile::generic,
                           poly::polynomial_t<std::int64_t, 3>,
                           std::complex<double>, poly::algorithm::horner_t>);
 static_assert(std::is_same_v<
@@ -123,11 +348,73 @@ static_assert(std::is_same_v<
 static_assert(requires(floating_t<2> p, std::complex<float> z) {
   { p(z) } -> std::same_as<std::complex<double>>;
 });
-static_assert(selects<
+static_assert(selects_for<target::profile::generic,
                           poly::polynomial_t<std::int64_t, 4>,
                           std::complex<double>, poly::algorithm::knuth_t>);
 static_assert(selects<decltype(poly::literal<1.0f, 2.0f, 3.0f, 4.0f, 5.0f>()),
                       float, poly::algorithm::motzkin_t>);
+using taylor_key = poly::detail::selection_key<
+    floating_t<7>, poly::dual<double>, poly::detail::evaluation_intent::latency>;
+static_assert(taylor_key::var_kind == poly::detail::value_category::other);
+static_assert(poly::detail::strategy_conforms<
+              poly::detail::algorithm_choice{
+                  poly::detail::strategy_category::horner, 0},
+              floating_t<7>, poly::dual<double>>());
+static_assert(selects<floating_t<7>, poly::dual<double>,
+                      poly::algorithm::horner_t>);
+static_assert(selects<decltype(poly::literal<1.0, 2.0, 3.0, 4.0, 5.0>()),
+                      poly::dual<double>, poly::algorithm::horner_t>);
+
+using complex_coeff_lane_result =
+    poly::detail::eval_result_t<complex_t<2>, polygnition::lanes<float, 4>>;
+static_assert(std::is_same_v<
+              complex_coeff_lane_result,
+              polygnition::split_complex<polygnition::lanes<double, 4>>>);
+using split_coeff_lane_result =
+    poly::detail::eval_result_t<poly::polynomial_t<complex_coeff_lane_result, 2>,
+                                polygnition::lanes<float, 4>>;
+static_assert(std::is_same_v<split_coeff_lane_result,
+                             complex_coeff_lane_result>);
+static_assert(poly::detail::strategy_conforms<
+              poly::detail::algorithm_choice{poly::detail::strategy_category::horner, 0},
+              complex_t<2>, polygnition::lanes<float, 4>>());
+static_assert(poly::detail::strategy_conforms<
+              poly::detail::algorithm_choice{poly::detail::strategy_category::estrin, 0},
+              complex_t<4>, polygnition::lanes<float, 4>>());
+
+using split_complex_double = polygnition::split_complex<double>;
+using split_complex_float = polygnition::split_complex<float>;
+using split_complex_lanes4 =
+    polygnition::split_complex<polygnition::lanes<double, 4>>;
+using split_complex_float_lanes4 =
+    polygnition::split_complex<polygnition::lanes<float, 4>>;
+using split_complex_lanes4_shape = poly::detail::value_shape_t<split_complex_lanes4>;
+static_assert(std::same_as<split_complex_lanes4_shape::scalar_type, double>);
+static_assert(split_complex_lanes4_shape::lane_count == 4);
+static_assert(split_complex_lanes4_shape::complex ==
+              poly::detail::complex_structure::split_complex);
+static_assert(std::same_as<
+              poly::detail::compose_value_shape_t<
+                  poly::detail::complex_structure::split_complex, float, 4>,
+              split_complex_float_lanes4>);
+static_assert(std::is_same_v<
+              poly::detail::eval_result_t<floating_t<12>,
+                                          polygnition::lanes<float, 4>>,
+              polygnition::lanes<double, 4>>);
+static_assert(!poly::detail::lane_composable<std::complex<double>, 4>);
+static_assert(std::is_same_v<
+              poly::detail::eval_result_t<floating_t<12>, split_complex_double>,
+              split_complex_double>);
+static_assert(std::is_same_v<
+              poly::detail::eval_result_t<floating_t<12>, split_complex_lanes4>,
+              split_complex_lanes4>);
+static_assert(std::is_same_v<
+              poly::detail::eval_result_t<floating_t<12>,
+                                          split_complex_float_lanes4>,
+              split_complex_lanes4>);
+static_assert(poly::detail::strategy_conforms<
+              poly::detail::algorithm_choice{poly::detail::strategy_category::knuth, 0},
+              floating_t<12>, split_complex_lanes4>());
 // The first matching Knuth row cannot evaluate a real argument. Continue to
 // Horner, then stop before instantiating the invalid strategy after it.
 namespace lazy_selection {
@@ -144,13 +431,221 @@ static_assert(scalar_table::try_select_valid_choice<scalar_key, subject, double>
                   ->strategy == d::strategy_category::horner);
 } // namespace lazy_selection
 
+template <poly::detail::tuning_row Row, poly::detail::evaluation_intent Intent,
+          int ElementBits, int Degree>
+[[nodiscard]] consteval auto measured_real_row_matches() -> bool {
+  return Row.coeff == poly::detail::value_category::floating_real &&
+         Row.var == poly::detail::value_category::floating_real &&
+         Row.storage == poly::detail::storage_category::any &&
+         Row.intent == Intent && Row.first_degree <= Degree &&
+         Degree < Row.last_degree &&
+         (Row.coeff_bits == poly::detail::any_bits ||
+          Row.coeff_bits == ElementBits) &&
+         (Row.var_bits == poly::detail::any_bits ||
+          Row.var_bits == ElementBits) &&
+         Row.shape == poly::detail::coefficient_shape::any &&
+         ((Intent == poly::detail::evaluation_intent::throughput &&
+           (Row.lanes == 1 || Row.lanes == 2 || Row.lanes == 4 || Row.lanes == 8)) ||
+          (Intent == poly::detail::evaluation_intent::latency &&
+           Row.lanes == poly::detail::any_lanes));
+}
 
-// A scalar point uses the latency bands. Four independent points use the
-// throughput bands even though both arguments contain the same scalar type.
-static_assert(selects<floating_t<12>, double, poly::algorithm::horner_t>);
-static_assert(selects<floating_t<12>, polygnition::lanes<double, 4>,
-                      poly::algorithm::dorn_t<4>>);
-static_assert(selects<floating_t<20>, double, poly::algorithm::dorn_t<4>>);
+template <poly::detail::tuning_row Row, int ElementBits, int Degree>
+[[nodiscard]] consteval auto measured_complex_row_matches() -> bool {
+  return Row.coeff == poly::detail::value_category::complex_floating &&
+         Row.var == poly::detail::value_category::complex_floating &&
+         Row.storage == poly::detail::storage_category::any &&
+         Row.intent == poly::detail::evaluation_intent::latency &&
+         Row.first_degree <= Degree && Degree < Row.last_degree &&
+         (Row.coeff_bits == poly::detail::any_bits ||
+          Row.coeff_bits == ElementBits) &&
+         (Row.var_bits == poly::detail::any_bits ||
+          Row.var_bits == ElementBits) &&
+         Row.lanes == poly::detail::any_lanes &&
+         Row.shape == poly::detail::coefficient_shape::any;
+}
+
+template <poly::detail::tuning_row Row>
+[[nodiscard]] consteval auto semantic_row_matches(
+    poly::detail::value_category coeff, poly::detail::value_category var,
+    poly::detail::storage_category storage, int first_degree, int last_degree,
+    poly::detail::strategy_category strategy,
+    poly::detail::coefficient_shape shape = poly::detail::coefficient_shape::any)
+    -> bool {
+  return Row.coeff == coeff && Row.var == var && Row.storage == storage &&
+         Row.first_degree == first_degree && Row.last_degree == last_degree &&
+         Row.strategy == strategy &&
+         (shape == poly::detail::coefficient_shape::any || Row.shape == shape);
+}
+
+template <typename Table> struct table_traits;
+template <poly::detail::tuning_row... Rows>
+struct table_traits<poly::detail::tuning_table<Rows...>> {
+  template <poly::detail::evaluation_intent Intent, int ElementBits, int Degree>
+  [[nodiscard]] static consteval auto measured_real_match_count() -> int {
+    return (0 + ... +
+            (measured_real_row_matches<Rows, Intent, ElementBits, Degree>() ? 1
+                                                                          : 0));
+  }
+
+  template <int ElementBits, int Degree>
+  [[nodiscard]] static consteval auto measured_complex_match_count() -> int {
+    return (0 + ... +
+            (measured_complex_row_matches<Rows, ElementBits, Degree>() ? 1
+                                                                      : 0));
+  }
+
+  [[nodiscard]] static consteval auto semantic_row_count(
+      poly::detail::value_category coeff, poly::detail::value_category var,
+      poly::detail::storage_category storage, int first_degree, int last_degree,
+      poly::detail::strategy_category strategy,
+      poly::detail::coefficient_shape shape = poly::detail::coefficient_shape::any)
+      -> int {
+    return (0 + ... + (semantic_row_matches<Rows>(
+                           coeff, var, storage, first_degree, last_degree,
+                           strategy, shape)
+                           ? 1
+                           : 0));
+  }
+
+  template <poly::detail::evaluation_intent Intent, int ElementBits, int... Degree>
+  [[nodiscard]] static consteval auto measured_real_covers_exactly_once(
+      std::integer_sequence<int, Degree...>) -> bool {
+    return ((measured_real_match_count<Intent, ElementBits, Degree>() == 1) &&
+            ...);
+  }
+
+  template <poly::detail::evaluation_intent Intent, int ElementBits,
+            int... Degree>
+  [[nodiscard]] static consteval auto measured_real_covers_at_most_once(
+      std::integer_sequence<int, Degree...>) -> bool {
+    return ((measured_real_match_count<Intent, ElementBits, Degree>() <= 1) &&
+            ...);
+  }
+
+  template <int ElementBits, int... Degree>
+  [[nodiscard]] static consteval auto measured_complex_covers_exactly_once(
+      std::integer_sequence<int, Degree...>) -> bool {
+    return ((measured_complex_match_count<ElementBits, Degree>() == 1) && ...);
+  }
+
+  template <int ProfileNativeBytes>
+  [[nodiscard]] static consteval auto throughput_rows_fit_profile_width()
+      -> bool {
+    return (... &&
+            (Rows.intent != poly::detail::evaluation_intent::throughput ||
+             Rows.coeff != poly::detail::value_category::floating_real ||
+             (Rows.lanes > 0 && Rows.coeff_bits > 0 &&
+              Rows.lanes * Rows.coeff_bits <=
+                  ProfileNativeBytes * CHAR_BIT)));
+  }
+};
+
+template <target::profile Profile>
+[[nodiscard]] consteval auto measured_rows_are_total() -> bool {
+  using table = typename poly::detail::profile_tuning<Profile>::table;
+  using traits = table_traits<typename table::measured_table>;
+  return traits::template measured_real_covers_exactly_once<
+             poly::detail::evaluation_intent::latency, 32>(
+             std::make_integer_sequence<int, 128>{}) &&
+         traits::template measured_real_covers_exactly_once<
+             poly::detail::evaluation_intent::latency, 64>(
+             std::make_integer_sequence<int, 128>{}) &&
+         traits::template measured_real_covers_exactly_once<
+             poly::detail::evaluation_intent::throughput, 32>(
+             std::make_integer_sequence<int, 128>{}) &&
+         traits::template measured_real_covers_exactly_once<
+             poly::detail::evaluation_intent::throughput, 64>(
+             std::make_integer_sequence<int, 128>{}) &&
+         traits::template measured_complex_covers_exactly_once<32>(
+             std::make_integer_sequence<int, 128>{}) &&
+         traits::template measured_complex_covers_exactly_once<64>(
+             std::make_integer_sequence<int, 128>{});
+}
+
+template <target::profile Profile>
+[[nodiscard]] consteval auto partial_measured_rows_are_nonoverlapping() -> bool {
+  using table = typename poly::detail::profile_tuning<Profile>::table;
+  using traits = table_traits<typename table::measured_table>;
+  return traits::template measured_real_covers_exactly_once<
+             poly::detail::evaluation_intent::latency, 32>(
+             std::make_integer_sequence<int, 128>{}) &&
+         traits::template measured_real_covers_exactly_once<
+             poly::detail::evaluation_intent::latency, 64>(
+             std::make_integer_sequence<int, 128>{}) &&
+         traits::template measured_real_covers_at_most_once<
+             poly::detail::evaluation_intent::throughput, 32>(
+             std::make_integer_sequence<int, 128>{}) &&
+         traits::template measured_real_covers_at_most_once<
+             poly::detail::evaluation_intent::throughput, 64>(
+             std::make_integer_sequence<int, 128>{}) &&
+         traits::template measured_complex_covers_exactly_once<32>(
+             std::make_integer_sequence<int, 128>{}) &&
+         traits::template measured_complex_covers_exactly_once<64>(
+             std::make_integer_sequence<int, 128>{});
+}
+
+template <target::profile Profile, int ProfileNativeBytes>
+[[nodiscard]] consteval auto throughput_rows_fit_profile_width() -> bool {
+  using table = typename poly::detail::profile_tuning<Profile>::table;
+  using traits = table_traits<typename table::measured_table>;
+  return traits::template throughput_rows_fit_profile_width<
+      ProfileNativeBytes>();
+}
+
+template <target::profile Profile>
+[[nodiscard]] consteval auto semantic_rows_are_stable() -> bool {
+  using table = typename poly::detail::profile_tuning<Profile>::table;
+  using traits = table_traits<typename table::semantic_table>;
+  constexpr auto floating_real = poly::detail::value_category::floating_real;
+  constexpr auto integral_real = poly::detail::value_category::integral_real;
+  constexpr auto complex_floating =
+      poly::detail::value_category::complex_floating;
+  constexpr auto any_storage = poly::detail::storage_category::any;
+  constexpr auto static_pack = poly::detail::storage_category::static_pack;
+  constexpr auto horner = poly::detail::strategy_category::horner;
+  constexpr auto knuth = poly::detail::strategy_category::knuth;
+  constexpr auto motzkin = poly::detail::strategy_category::motzkin;
+  constexpr auto motzkin_safe =
+      poly::detail::coefficient_shape::motzkin_safe;
+
+  return traits::semantic_row_count(floating_real, floating_real, static_pack, 4,
+                                    5, motzkin, motzkin_safe) == 2 &&
+         traits::semantic_row_count(floating_real, complex_floating, any_storage,
+                                    0, 4, horner) == 2 &&
+         traits::semantic_row_count(floating_real, complex_floating, any_storage,
+                                    4, poly::detail::any_degree, knuth) == 2 &&
+         traits::semantic_row_count(integral_real, complex_floating, any_storage,
+                                    0, 4, horner) == 2 &&
+         traits::semantic_row_count(integral_real, complex_floating, any_storage,
+                                    4, poly::detail::any_degree, knuth) == 2;
+}
+
+static_assert(measured_rows_are_total<target::profile::generic>());
+static_assert(measured_rows_are_total<target::profile::x86_intel_coffee_lake>());
+static_assert(measured_rows_are_total<target::profile::x86_intel_icelake_avx512>());
+static_assert(measured_rows_are_total<target::profile::x86_amd_zen3>());
+static_assert(partial_measured_rows_are_nonoverlapping<
+              target::profile::x86_amd_zen2>());
+static_assert(partial_measured_rows_are_nonoverlapping<
+              target::profile::arm64_generic>());
+static_assert(throughput_rows_fit_profile_width<
+              target::profile::x86_intel_coffee_lake, 32>());
+static_assert(throughput_rows_fit_profile_width<
+              target::profile::x86_intel_icelake_avx512, 64>());
+static_assert(throughput_rows_fit_profile_width<
+              target::profile::x86_amd_zen3, 32>());
+static_assert(throughput_rows_fit_profile_width<
+              target::profile::x86_amd_zen2, 32>());
+static_assert(throughput_rows_fit_profile_width<
+              target::profile::arm64_generic, 16>());
+static_assert(semantic_rows_are_stable<target::profile::generic>());
+static_assert(semantic_rows_are_stable<target::profile::x86_intel_coffee_lake>());
+static_assert(semantic_rows_are_stable<target::profile::x86_intel_icelake_avx512>());
+static_assert(semantic_rows_are_stable<target::profile::x86_amd_zen3>());
+static_assert(semantic_rows_are_stable<target::profile::x86_amd_zen2>());
+static_assert(semantic_rows_are_stable<target::profile::arm64_generic>());
+
 template <int N> [[nodiscard]] consteval auto check_degree_selection() {
   using static_floating_t = decltype(static_floating_poly<N>());
   using runtime_floating_t = poly::polynomial_t<double, N>;

@@ -1,5 +1,6 @@
 #pragma once
 #include "polygnition/detail/motzkin.hpp"
+#include "polygnition/target.hpp"
 #include "polygnition/util.hpp"
 #include <algorithm>
 #include <array>
@@ -503,17 +504,7 @@ struct profile_table
   using measured_table = tuning_table<ProfileRows...>;
 };
 
-using default_tuning_table = profile_table<
-      floating_throughput_row(32, 0, 8, strategy_category::horner, 0, 8),
-      floating_throughput_row(32, 8, 26, strategy_category::dorn, 4, 8),
-      floating_throughput_row(32, 26, any_degree, strategy_category::dorn, 6, 8),
-      floating_throughput_row(64, 0, 8, strategy_category::horner, 0, 4),
-      floating_throughput_row(64, 8, 26, strategy_category::dorn, 4, 4),
-      floating_throughput_row(64, 26, any_degree, strategy_category::dorn, 6, 4),
-      floating_latency_row(0, 16, strategy_category::horner, 0),
-      floating_latency_row(16, 48, strategy_category::dorn, 4),
-      floating_latency_row(48, any_degree, strategy_category::dorn, 5),
-      complex_latency_row(0, 8, strategy_category::horner, 0),
-      complex_latency_row(8, 11, strategy_category::dorn, 2),
-      complex_latency_row(11, any_degree, strategy_category::dorn, 4)>;
+template <target::profile Profile> struct profile_tuning;
+
+#include "polygnition/detail/profile_tuning.inc"
 } // namespace polygnition::polynomial::detail

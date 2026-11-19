@@ -40,6 +40,9 @@ static_assert(poly::literal<1.0, 2.0, 3.0>().coeff(99) == 0.0);
 static_assert(std::is_same_v<poly::selected_algorithm_t<
                                  poly::polynomial_t<double, 2>, double>,
                              poly::algorithm::horner_t>);
+static_assert(std::is_same_v<std::remove_cvref_t<decltype(poly::automatic)>,
+                             poly::algorithm::tuned_t<
+                                 polygnition::target::configured>>);
 static_assert(std::is_same_v<
               poly::selected_algorithm_t<
                   decltype(poly::literal<1.0, 2.0, 3.0, 4.0, 5.0>()), double>,
@@ -48,10 +51,20 @@ static_assert(
     std::is_same_v<poly::selected_algorithm_t<
                        poly::polynomial_t<double, 2>, std::complex<double>>,
                    poly::algorithm::horner_t>);
+// These are generic-profile tuning choices, not cross-profile API guarantees.
+static_assert(std::is_same_v<poly::selected_algorithm_t_for<
+                                 polygnition::target::profile::generic,
+                                 poly::polynomial_t<double, 12>, double>,
+                             poly::algorithm::horner_t>);
 static_assert(
     std::is_same_v<
         poly::selected_algorithm_t<poly::polynomial_t<int, 64>, int>,
         poly::algorithm::horner_t>);
+static_assert(std::is_same_v<poly::selected_algorithm_t_for<
+                                 polygnition::target::profile::generic,
+                                 poly::polynomial_t<std::complex<double>, 5>,
+                                 std::complex<double>>,
+                             poly::algorithm::horner_t>);
 static_assert(poly::literal<0.0>().degree == 0);
 static_assert(poly::degree(poly::literal<1.0, 2.0, 3.0>()) == 2);
 
@@ -121,6 +134,10 @@ static_assert(!can_call_polynomial<scalar_quadratic_t, unsupported_argument>);
 static_assert(!can_call_polynomial<static_quadratic_t, unsupported_argument>);
 static_assert(!can_call_automatic<scalar_quadratic_t, double, double>);
 static_assert(!can_call_automatic<scalar_quadratic_t, unsupported_argument>);
+static_assert(std::is_same_v<
+              poly::selected_algorithm_t<multivariate_quadratic_t, double,
+                                         double>,
+              poly::algorithm::tuned_t<polygnition::target::configured>>);
 static_assert(!has_selected_algorithm<incompatible_multivariate_t, double,
                                       double>);
 static_assert(can_call_automatic<multivariate_quadratic_t, double, double>);
@@ -174,6 +191,15 @@ constexpr auto tag_invoke(poly::evaluate_t, sentinel_algorithm,
   return 42;
 }
 
+struct derived_callable_polynomial : poly::polynomial_t<int, 0> {};
+
+constexpr auto tag_invoke(
+    poly::evaluate_t,
+    poly::algorithm::tuned_t<polygnition::target::configured>,
+    derived_callable_polynomial const &, int) -> int {
+  return 17;
+}
+
 int main() {
   ut::test("construction") = [] {
     auto const p = poly::polynomial_t{1., 2, 3};
@@ -218,6 +244,14 @@ int main() {
     ut::expect(f(0.5) == 1.75);
     static_assert(poly::polynomial_t{7}(std::numeric_limits<double>::quiet_NaN())
                   == 7.0);
+  };
+
+  ut::test("explicit_profile_evaluation") = [] {
+    constexpr auto f = poly::literal<1.0, -2.0, 3.0>();
+    auto const y = poly::evaluate(
+        poly::tuned<polygnition::target::profile::generic>, f, 0.25);
+
+    ut::expect(y == f(0.25));
   };
 
   ut::test("multivariate_evaluation") = [] {
@@ -283,5 +317,12 @@ int main() {
   ut::test("explicit_tag_invoke_customization") = [] {
     auto const p = poly::polynomial_t{1, 2};
     ut::expect(poly::evaluate(sentinel_algorithm{}, p, 9) == 42);
+  };
+
+  ut::test("inherited_call_keeps_derived_subject") = [] {
+    auto const p = derived_callable_polynomial{{1}};
+
+    ut::expect(p(0) == 17);
+    ut::expect(poly::evaluate(poly::automatic, p, 0) == 17);
   };
 }

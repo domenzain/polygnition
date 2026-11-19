@@ -334,6 +334,8 @@ int main() {
     static_assert(std::is_empty_v<composed_t>);
     static_assert(composed_t::value ==
                   poly::polynomial_t{2.0, -5.0, 7.0, -11.0, 13.0});
+    static_assert(std::is_same_v<poly::selected_algorithm_t<composed_t, double>,
+                                 poly::algorithm::motzkin_t>);
     static_assert(compose_static_quartic() ==
                   poly::literal<2.0, -5.0, 7.0, -11.0, 13.0>());
   };

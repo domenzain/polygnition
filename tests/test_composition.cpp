@@ -16,6 +16,15 @@ constexpr auto t6 = poly::literal<32, 0, -48, 0, 18, 0, -1>();
 static_assert(t3(t2) == t6 && t2(t3) == t6);
 static_assert(std::is_empty_v<decltype(t3(t2))>);
 static_assert(std::is_empty_v<decltype(poly::evaluate(poly::estrin, t3, t2))>);
+static_assert(
+    std::same_as<poly::selected_algorithm_t<decltype(t3), decltype(t2)>,
+                 poly::algorithm::horner_t>);
+
+static_assert(
+    std::same_as<poly::selected_algorithm_t<poly::polynomial_t<double, 20>,
+                                            poly::polynomial_t<double, 2>>,
+                 poly::algorithm::horner_t>);
+
 // No operator* or operator-: addition must not demand either operation.
 struct additive {
   int value{};

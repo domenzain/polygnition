@@ -20,6 +20,7 @@ static_assert(poly::detail::polynomial_subject_traits_t<
 static_assert(std::same_as<typename poly::detail::polynomial_subject_traits_t<
                               poly::dual<double>>::grading,
                            poly::detail::truncate_grading<1>>);
+static_assert(poly::detail::selectable_univariate_subject<poly::dual<double>>);
 
 namespace {
 template <int Order, typename P, typename X>
@@ -54,6 +55,18 @@ using runtime_quadratic = poly::polynomial_t<double, 2>;
 using static_quadratic = decltype(poly::literal<1.0, 2.0, 3.0>());
 using counted_complex_quadratic =
     poly::polynomial_t<std::complex<counted>, 2>;
+static_assert(std::is_same_v<
+              poly::selected_algorithm_t<runtime_quadratic, poly::dual<double>>,
+              poly::algorithm::horner_t>);
+static_assert(std::is_same_v<
+              poly::selected_algorithm_t<counted_complex_quadratic,
+                                         poly::dual<counted>>,
+              poly::algorithm::horner_t>);
+static_assert(std::is_same_v<
+              poly::selected_algorithm_t<
+                  counted_complex_quadratic,
+                  poly::dual<std::complex<counted>>>,
+              poly::algorithm::horner_t>);
 static_assert(can_expand_at<1, runtime_quadratic, double>);
 static_assert(can_expand_at<1, static_quadratic, double>);
 static_assert(!can_expand_at<1, runtime_quadratic, unrelated_center>);
@@ -94,6 +107,7 @@ int main() {
     auto constexpr f = poly::taylor_series<double, 2>{3.0, 2.0, 1.0};
 
     ut::expect(f(0.5) == 2.75);
+    ut::expect(poly::evaluate(poly::automatic, f, 0.5) == 2.75);
     static_assert(poly::literal<3.0, 2.0, 1.0>() == f);
     static_assert(f == poly::polynomial_t<double, 2>{3.0, 2.0, 1.0});
   };
@@ -158,6 +172,38 @@ int main() {
     ut::expect(got.derivative<0>().value == 5042);
     ut::expect(got.derivative<1>().value == 20377);
     ut::expect(got.derivative<2>().value == 68768);
+  };
+
+  ut::test("automatic_evaluate_dispatches_horner_for_taylor_seed") = [] {
+    auto const p = poly::polynomial_t<counted, 7>{
+        64, 0, -112, 0, 56, 0, -7, 0};
+    auto const seed = poly::taylor_series<counted, 2>{0, 1, 2};
+
+    counted::reset_counts();
+    auto const got = poly::evaluate(poly::automatic, p, seed);
+
+    ut::expect(counted::multiplications == 42);
+    ut::expect(counted::additions == 42);
+    ut::expect(got[2].value == 5042);
+    ut::expect(got[1].value == 20377);
+    ut::expect(got[0].value == 34384);
+  };
+
+  ut::test("automatic_evaluate_accepts_counted_complex_taylor_seed") = [] {
+    auto const p = poly::polynomial_t<std::complex<counted>, 2>{
+        std::complex<counted>{1, -1}, std::complex<counted>{2, 3},
+        std::complex<counted>{-4, 5}};
+    auto const seed =
+        poly::dual<std::complex<counted>>{std::complex<counted>{1, 0},
+                                          std::complex<counted>{2, -1}};
+
+    counted::reset_counts();
+    auto const got = poly::evaluate(poly::automatic, p, seed);
+    auto const ops = counted::additions + counted::multiplications;
+    auto const expected = poly::evaluate(poly::horner, p, seed);
+
+    ut::expect(got == expected);
+    ut::expect(ops > 0);
   };
 
   ut::test("scalar_expressions_return_taylor_series_values") = [] {

@@ -16,6 +16,16 @@ concept can_call_preprocessed =
     poly::automatically_evaluatable<Preprocessed, X>;
 
 template <typename Preprocessed, typename X>
+concept can_tuned_evaluate_preprocessed =
+    poly::evaluatable<decltype(poly::automatic), Preprocessed, X>;
+
+template <typename Preprocessed, typename X,
+          polygnition::target::profile Profile>
+concept can_call_preprocessed_with_profile = requires(Preprocessed pre, X x) {
+  pre.template operator()<Profile>(x);
+};
+
+template <typename Preprocessed, typename X>
 concept can_bound_preprocessed = requires(Preprocessed pre, X xmax) {
   poly::error_bound(poly::knuth_eve, pre, xmax);
 };
@@ -59,14 +69,21 @@ struct incompatible_scalar {};
 
 using knuth_eve_preprocessed_subject = poly::knuth_eve_preprocessed_t<double, 5>;
 static_assert(poly::detail::polynomial_subject<knuth_eve_preprocessed_subject>);
+static_assert(poly::detail::selectable_univariate_subject<
+              knuth_eve_preprocessed_subject>);
 static_assert(!poly::detail::coefficient_polynomial_subject<
               knuth_eve_preprocessed_subject>);
 static_assert(!poly::detail::graded_polynomial_operand<
               knuth_eve_preprocessed_subject>);
+static_assert(poly::detail::selection_subject_traits<
+                  knuth_eve_preprocessed_subject>::degree == 5);
 static_assert(
     can_call_preprocessed<poly::knuth_eve_preprocessed_t<double, 5>, double>);
 static_assert(can_call_preprocessed<poly::knuth_eve_preprocessed_t<double, 5>,
                                     polygnition::lanes<double, 4>>);
+static_assert(can_call_preprocessed_with_profile<
+              poly::knuth_eve_preprocessed_t<double, 5>, double,
+              polygnition::target::profile::generic>);
 static_assert(!can_call_preprocessed<
               poly::knuth_eve_preprocessed_t<double, 5>,
               unsupported_preprocessed_argument>);
@@ -98,6 +115,31 @@ static_assert(
 static_assert(!can_preprocess_shifted<runtime_quintic, incompatible_scalar,
                                       std::array<double, 2>>);
 static_assert(poly::detail::knuth_eve_quadratic_count_v<0> == 0);
+static_assert(std::same_as<
+              decltype(poly::detail::strategy_constant<
+                       poly::detail::strategy_category::knuth_eve, 0>()),
+              poly::algorithm::knuth_eve_t>);
+static_assert(std::same_as<
+              poly::selected_algorithm_t<
+                  poly::knuth_eve_preprocessed_t<double, 5>, double>,
+              poly::algorithm::knuth_eve_t>);
+static_assert(std::same_as<
+              poly::selected_algorithm_t<
+                  poly::knuth_eve_preprocessed_t<double, 5>, int>,
+              poly::algorithm::knuth_eve_t>);
+static_assert(std::same_as<
+              poly::selected_algorithm_t<
+                  poly::knuth_eve_preprocessed_t<double, 5>,
+                  std::complex<double>>,
+              poly::algorithm::knuth_eve_t>);
+static_assert(can_tuned_evaluate_preprocessed<
+              poly::knuth_eve_preprocessed_t<double, 5>, int>);
+static_assert(can_tuned_evaluate_preprocessed<
+              poly::knuth_eve_preprocessed_t<double, 5>,
+              std::complex<double>>);
+static_assert(!can_tuned_evaluate_preprocessed<
+              poly::knuth_eve_preprocessed_t<double, 5>,
+              unsupported_preprocessed_argument>);
 } // namespace
 
 int main() {
@@ -118,6 +160,7 @@ int main() {
     static_assert(pre.alpha == std::array{5.0, -7.0});
     static_assert(pre.gamma == std::array{11.0, -13.0});
     static_assert(pre(0.25) == poly::evaluate(poly::horner, p, 0.25));
+    static_assert(poly::evaluate(poly::automatic, pre, 0.25) == pre(0.25));
 
     for (auto const x : std::array{-2.0, -0.5, 0.0, 0.75, 3.0}) {
       auto const got = pre(x);

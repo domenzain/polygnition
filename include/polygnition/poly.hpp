@@ -1,5 +1,6 @@
 #pragma once
 #include "polygnition/detail/motzkin.hpp"
+#include "polygnition/target.hpp"
 #include "polygnition/util.hpp"
 #include <algorithm>
 #include <array>
@@ -19,8 +20,6 @@ template <typename Bound, typename T>
   return detail::magnitude_bound<Bound>(value);
 }
 
-namespace detail { struct automatic_selector {}; }
-
 namespace algorithm {
 struct horner_t {};
 struct knuth_t {};
@@ -30,6 +29,10 @@ struct multivariate_horner_t {};
 struct estrin_t {};
 struct compensated_t {};
 struct knuth_eve_t {};
+
+template <target::profile Profile> struct tuned_t {
+  static constexpr auto profile = Profile;
+};
 
 template <int K> struct dorn_t {
   static_assert(K > 1, "Dorn decomposition needs at least two residue classes");
@@ -46,10 +49,18 @@ inline constexpr algorithm::estrin_t estrin{};
 inline constexpr algorithm::compensated_t compensated{};
 inline constexpr algorithm::knuth_eve_t knuth_eve{};
 
-enum class evaluation_intent : unsigned { latency, throughput };
+// Public selection intent used by tuned evaluation and selection-aware
+// preparation.  The detail tables consume the same enum; exposing it keeps the
+// latency/throughput choice a user-visible policy rather than an implementation
+// guess hidden behind SIMD-ness.
+enum class evaluation_intent : unsigned {
+  latency,
+  throughput,
+};
 
 template <int K> inline constexpr algorithm::dorn_t<K> dorn{};
-inline constexpr detail::automatic_selector automatic{};
+template <target::profile Profile> inline constexpr algorithm::tuned_t<Profile> tuned{};
+inline constexpr auto automatic = tuned<target::configured>;
 
 template <typename T> struct polynomial_subject_traits;
 template <typename T>
@@ -91,12 +102,12 @@ using common_with_all_t = std::common_type_t<std::remove_cvref_t<T>...>;
 struct evaluate_t {
   template <typename P, typename... Vars>
     requires requires(evaluate_t const &self, P const &p, Vars &&...vars) {
-      polygnition::tag_invoke(self, automatic, p,
+      polygnition::tag_invoke(self, tuned<target::configured>, p,
                               std::forward<Vars>(vars)...);
     }
   [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
   operator()(P const &p, Vars &&...vars) const {
-    return polygnition::tag_invoke(*this, automatic, p,
+    return polygnition::tag_invoke(*this, tuned<target::configured>, p,
                                    std::forward<Vars>(vars)...);
   }
 
@@ -130,12 +141,12 @@ struct error_bound_t {
   template <typename P, typename... Bounds>
     requires requires(error_bound_t const &self, P const &p,
                       Bounds &&...bounds) {
-      polygnition::tag_invoke(self, automatic, p,
+      polygnition::tag_invoke(self, tuned<target::configured>, p,
                               std::forward<Bounds>(bounds)...);
     }
   [[nodiscard]] constexpr auto operator()(P const &p,
                                           Bounds &&...bounds) const {
-    return polygnition::tag_invoke(*this, automatic, p,
+    return polygnition::tag_invoke(*this, tuned<target::configured>, p,
                                    std::forward<Bounds>(bounds)...);
   }
 
@@ -157,12 +168,13 @@ inline constexpr error_bound_t error_bound{};
 // A distinct empty base per tag preserves dense layout for nested polynomials.
 // The explicit object parameter supplies the actual evaluation subject.
 template <typename Tag> struct evaluatable_interface {
-  template <typename Self, typename... Vars>
-    requires evaluatable<detail::automatic_selector, std::remove_cvref_t<Self>,
+  template <target::profile Profile = target::configured, typename Self,
+            typename... Vars>
+    requires evaluatable<algorithm::tuned_t<Profile>, std::remove_cvref_t<Self>,
                          Vars...>
   [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
   operator()(this Self const &self, Vars &&...x) {
-    return evaluate(automatic, self, std::forward<Vars>(x)...);
+    return evaluate(tuned<Profile>, self, std::forward<Vars>(x)...);
   }
 };
 
@@ -493,7 +505,9 @@ inline constexpr bool motzkin_polynomial_is_preprocessable_v =
     motzkin_polynomial_is_preprocessable<P>();
 
 template <typename T>
-concept algorithm_selector = std::same_as<std::remove_cvref_t<T>, detail::automatic_selector>;
+concept algorithm_selector = requires {
+  std::remove_cvref_t<T>::profile;
+};
 
 template <typename T>
 concept executable_algorithm = !algorithm_selector<T>;
@@ -701,6 +715,11 @@ template <complex_structure Structure, std::size_t LaneCount>
 concept composable_value_shape =
     Structure != complex_structure::std_complex || LaneCount == 1;
 
+template <typename X, std::size_t LaneCount>
+concept lane_composable =
+    lattice_value<X> &&
+    composable_value_shape<value_shape_t<X>::complex, LaneCount>;
+
 template <typename Scalar, std::size_t LaneCount, typename LaneSource>
   requires(LaneCount == 1)
 struct compose_value_shape<complex_structure::std_complex, Scalar, LaneCount,
@@ -907,7 +926,7 @@ concept supports_selected_multivariate_evaluation =
              Var const &x) { evaluate(horner, coefficients, x); };
 
 using configured_coefficient_selector =
-    detail::automatic_selector;
+    algorithm::tuned_t<target::configured>;
 template <typename P, typename Var, typename... Remaining>
 concept supports_multivariate_evaluation =
     supports_selected_multivariate_evaluation<
@@ -2716,14 +2735,14 @@ template <typename Algorithm, typename P, typename X>
 
 template <typename P, typename X, typename... Remaining>
   requires requires(P const &p, X const &xmax, Remaining const &...remaining) {
-    detail::multivariate_error_bound(automatic, p, xmax,
+    detail::multivariate_error_bound(tuned<target::configured>, p, xmax,
                                     remaining...);
   }
 [[nodiscard]] constexpr auto tag_invoke(error_bound_t,
                                         algorithm::multivariate_horner_t,
                                         P const &p, X const &xmax,
                                         Remaining const &...remaining) {
-  return detail::multivariate_error_bound(automatic, p, xmax,
+  return detail::multivariate_error_bound(tuned<target::configured>, p, xmax,
                                           remaining...);
 }
 
@@ -2743,7 +2762,7 @@ template <typename P, typename Var, typename... Remaining>
 [[nodiscard]] constexpr auto
 tag_invoke(evaluate_t, algorithm::multivariate_horner_t, P const &p, Var &&x,
            Remaining &&...remaining) {
-  return detail::evaluate_multivariate(automatic, p, x,
+  return detail::evaluate_multivariate(tuned<target::configured>, p, x,
                                        remaining...);
 }
 
@@ -2759,76 +2778,126 @@ concept selectable_evaluation_arguments_for =
      (!coefficient_polynomial_subject<P> &&
       requires { typename selection_eval_result_t<P, Var>; }));
 
-template <typename P, typename Var>
-[[nodiscard]] consteval auto selected_scalar_choice() {
-    using key = selection_key<P, std::remove_cvref_t<Var>,
-                              default_selection_intent_for<Var>()>;
-    return try_select_choice<default_tuning_table, key, P, Var>();
-}
 template <typename P, typename Var, typename... Remaining>
-  requires selectable_evaluation_arguments_for<detail::automatic_selector, P, Var,
-                                               Remaining...> &&
-           (sizeof...(Remaining) > 0 || selected_scalar_choice<P, Var>().has_value())
-[[nodiscard]] consteval auto select_algorithm() {
-  if constexpr (sizeof...(Remaining) > 0)
-    return automatic;
-  else
-    return strategy_constant<*selected_scalar_choice<P, Var>()>();
+concept selectable_evaluation_arguments =
+    selectable_evaluation_arguments_for<algorithm::tuned_t<target::configured>,
+                                        P, Var, Remaining...>;
+
+template <target::profile Cpu, evaluation_intent Intent, typename P,
+          typename Var, typename... Remaining>
+[[nodiscard]] consteval auto selectable_algorithm_choice_available() -> bool {
+  if constexpr (!selectable_evaluation_arguments_for<algorithm::tuned_t<Cpu>, P,
+                                                     Var, Remaining...>) {
+    return false;
+  } else if constexpr (sizeof...(Remaining) > 0) {
+    return true;
+  } else {
+    using var_type = std::remove_cvref_t<Var>;
+    using table = typename profile_tuning<Cpu>::table;
+    using key = selection_key<P, var_type, Intent>;
+    return try_select_choice<table, key, typename key::polynomial_type,
+                             typename key::var_type>()
+        .has_value();
+  }
 }
+
+template <target::profile Cpu, evaluation_intent Intent, typename P,
+          typename Var, typename... Remaining>
+  requires selectable_evaluation_arguments_for<algorithm::tuned_t<Cpu>, P, Var,
+                                               Remaining...> &&
+           (selectable_algorithm_choice_available<Cpu, Intent, P, Var,
+                                                  Remaining...>())
+[[nodiscard]] consteval auto select_algorithm_for() {
+  if constexpr (sizeof...(Remaining) > 0) {
+    return tuned<Cpu>;
+  } else {
+    using var_type = std::remove_cvref_t<Var>;
+    using table = typename profile_tuning<Cpu>::table;
+    using key = selection_key<P, var_type, Intent>;
+    return select_valid<table, key, typename key::polynomial_type,
+                        typename key::var_type>();
+  }
+}
+
+template <target::profile Cpu, typename P, typename Var, typename... Remaining>
+  requires selectable_evaluation_arguments_for<algorithm::tuned_t<Cpu>, P, Var,
+                                               Remaining...> &&
+           (selectable_algorithm_choice_available<
+               Cpu, default_selection_intent_for<Var, Remaining...>(), P, Var,
+               Remaining...>())
+[[nodiscard]] consteval auto select_algorithm_for() {
+  constexpr auto intent = default_selection_intent_for<Var, Remaining...>();
+  return select_algorithm_for<Cpu, intent, P, Var, Remaining...>();
+}
+
+template <typename P, typename Var, typename... Remaining>
+  requires selectable_evaluation_arguments<P, Var, Remaining...> &&
+           (selectable_algorithm_choice_available<
+               target::configured,
+               default_selection_intent_for<Var, Remaining...>(), P, Var,
+               Remaining...>())
+[[nodiscard]] consteval auto select_algorithm() {
+  return select_algorithm_for<target::configured, P, Var, Remaining...>();
+}
+
 } // namespace detail
+
+template <target::profile Profile, typename P, typename... Vars>
+using selected_algorithm_t_for =
+    decltype(detail::select_algorithm_for<Profile, P, Vars...>());
 
 template <typename P, typename... Vars>
 using selected_algorithm_t = decltype(detail::select_algorithm<P, Vars...>());
 
-template <typename P, typename Bound,
+template <target::profile Profile, typename P, typename Bound,
           typename... Bounds>
   requires(sizeof...(Bounds) > 0) &&
           requires(P const &p, Bound const &bound,
                    Bounds const &...bounds) {
-            detail::multivariate_error_bound(automatic, p, bound,
+            detail::multivariate_error_bound(tuned<Profile>, p, bound,
                                              bounds...);
           }
 [[nodiscard]] constexpr auto
-tag_invoke(error_bound_t, detail::automatic_selector, P const &p,
+tag_invoke(error_bound_t, algorithm::tuned_t<Profile>, P const &p,
            Bound const &bound, Bounds const &...bounds) {
-  return detail::multivariate_error_bound(automatic, p, bound, bounds...);
+  return detail::multivariate_error_bound(tuned<Profile>, p, bound, bounds...);
 }
 
-template <typename P, typename Bound>
+template <target::profile Profile, typename P, typename Bound>
   requires detail::selectable_evaluation_arguments_for<
-               detail::automatic_selector, P, Bound> &&
+               algorithm::tuned_t<Profile>, P, Bound> &&
            requires(P const &p, Bound const &bound) {
-             error_bound(detail::select_algorithm<P, Bound>(), p,
+             error_bound(detail::select_algorithm_for<Profile, P, Bound>(), p,
                          bound);
            }
 [[nodiscard]] constexpr auto
-tag_invoke(error_bound_t, detail::automatic_selector, P const &p,
+tag_invoke(error_bound_t, algorithm::tuned_t<Profile>, P const &p,
            Bound const &bound) {
-  return error_bound(detail::select_algorithm<P, Bound>(), p,
+  return error_bound(detail::select_algorithm_for<Profile, P, Bound>(), p,
                      bound);
 }
 
-template <typename P, typename Var,
+template <target::profile Profile, typename P, typename Var,
           typename... Remaining>
   requires(sizeof...(Remaining) > 0) &&
           detail::supports_selected_multivariate_evaluation<
-              detail::automatic_selector, P, std::remove_cvref_t<Var>,
+              algorithm::tuned_t<Profile>, P, std::remove_cvref_t<Var>,
               std::remove_cvref_t<Remaining>...>
 [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
-tag_invoke(evaluate_t, detail::automatic_selector, P const &p, Var &&x,
+tag_invoke(evaluate_t, algorithm::tuned_t<Profile>, P const &p, Var &&x,
            Remaining &&...remaining) {
-  return detail::evaluate_multivariate(automatic, p, x, remaining...);
+  return detail::evaluate_multivariate(tuned<Profile>, p, x, remaining...);
 }
 
-template <typename P, typename Var>
+template <target::profile Profile, typename P, typename Var>
   requires requires(P const &p, Var &&var) {
-    evaluate(detail::select_algorithm<P, Var>(), p,
+    evaluate(detail::select_algorithm_for<Profile, P, Var>(), p,
              std::forward<Var>(var));
   }
 [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
-tag_invoke(evaluate_t, detail::automatic_selector, P const &p,
+tag_invoke(evaluate_t, algorithm::tuned_t<Profile>, P const &p,
            Var &&var) {
-  return evaluate(detail::select_algorithm<P, Var>(), p,
+  return evaluate(detail::select_algorithm_for<Profile, P, Var>(), p,
                   std::forward<Var>(var));
 }
 } // namespace polygnition::polynomial

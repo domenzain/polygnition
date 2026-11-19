@@ -16,6 +16,29 @@ namespace dev = polygnition::dev;
 namespace ut = boost::ut;
 
 namespace polygnition::test {
+struct profile_sensitive_coefficient {
+  double fallback{};
+
+  [[nodiscard]] constexpr auto operator()(double x) const -> double {
+    return fallback + x;
+  }
+
+  template <polygnition::target::profile Profile>
+  [[nodiscard]] friend constexpr auto tag_invoke(
+      polygnition::polynomial::evaluate_t,
+      polygnition::polynomial::algorithm::tuned_t<Profile>,
+      profile_sensitive_coefficient const &, double x) -> double {
+    if constexpr (Profile == polygnition::target::profile::generic) {
+      return 100.0 + x;
+    } else if constexpr (Profile ==
+                         polygnition::target::profile::x86_amd_zen3) {
+      return 200.0 + x;
+    } else {
+      return 300.0 + x;
+    }
+  }
+};
+
 struct callable_only_coefficient {
   double offset{};
 
@@ -131,6 +154,7 @@ struct factor_trace {
 
 constexpr polygnition::test::static_quartic static_view{};
 static_assert(poly::evaluate(poly::horner, static_view, 2.) == 20.);
+static_assert(poly::evaluate(poly::automatic, static_view, 2.) == 20.);
 constexpr polygnition::test::read_only_line line_view{};
 static_assert(poly::differentiate(line_view) == poly::literal<3.>());
 static_assert(-line_view == poly::literal<-3., -1.>());
@@ -138,6 +162,12 @@ static_assert(-line_view == poly::literal<-3., -1.>());
 template <typename Preprocessed, typename X>
 concept can_call_preprocessed =
     poly::automatically_evaluatable<Preprocessed, X>;
+
+template <typename Preprocessed, typename X,
+          polygnition::target::profile Profile>
+concept can_call_preprocessed_with_profile = requires(Preprocessed pre, X x) {
+  pre.template operator()<Profile>(x);
+};
 
 struct unsupported_preprocessed_argument {};
 struct fma_only_value {
@@ -219,6 +249,9 @@ static_assert(extensible_complex_fma.imag().value == 16.0);
 
 static_assert(can_call_preprocessed<poly::motzkin_preprocessed_t<double>,
                                     double>);
+static_assert(can_call_preprocessed_with_profile<
+              poly::motzkin_preprocessed_t<double>, double,
+              polygnition::target::profile::generic>);
 static_assert(!can_call_preprocessed<poly::motzkin_preprocessed_t<double>,
                                      unsupported_preprocessed_argument>);
 } // namespace
@@ -461,6 +494,17 @@ int main() {
     static_assert(
         !poly::evaluatable<poly::algorithm::multivariate_horner_t,
                            trait_only_subject, double, double>);
+    static_assert(!poly::evaluatable<
+                  poly::algorithm::tuned_t<
+                      polygnition::target::profile::generic>,
+                  trait_only_subject, double, double>);
+    static_assert(poly::evaluatable<
+                  poly::algorithm::tuned_t<
+                      polygnition::target::profile::generic>,
+                  subject, double, double>);
+    static_assert(poly::evaluate(
+                      poly::tuned<polygnition::target::profile::generic>, p,
+                      4.0, 5.0) == 36.0);
     static_assert(poly::evaluate(poly::dorn<2>, quadratic, 4.0) == 27.0);
     static_assert(poly::error_bound(poly::multivariate_horner, p, 4.0, 5.0) ==
                   poly::error_bound(poly::multivariate_horner, dense, 4.0,
@@ -482,11 +526,36 @@ int main() {
                                  nan, y) == expected);
       };
 
+  ut::test("multivariate context is its own recursive fixed point") = [] {
+    using coefficient = polygnition::test::profile_sensitive_coefficient;
+    constexpr auto p = poly::polynomial_t<coefficient, 0>{coefficient{7.0}};
+    constexpr auto x = -0.5;
+    constexpr auto y = 0.25;
+
+    static_assert(poly::evaluate(
+                      poly::tuned<polygnition::target::profile::generic>, p, x,
+                      y) == 100.25);
+    static_assert(poly::evaluate(
+                      poly::tuned<
+                          polygnition::target::profile::x86_amd_zen3>,
+                      p, x, y) == 200.25);
+
+    static_assert(std::same_as<
+                  poly::selected_algorithm_t<decltype(p), double, double>,
+                  std::remove_cvref_t<decltype(poly::automatic)>>);
+    static_assert(poly::evaluate(poly::multivariate_horner, p, x, y) ==
+                  poly::evaluate(poly::automatic, p, x, y));
+  };
+
   ut::test("multivariate contexts retain callable coefficient fallback") = [] {
     using coefficient = polygnition::test::callable_only_coefficient;
     constexpr auto p = poly::polynomial_t<coefficient, 2>{
         coefficient{1.0}, coefficient{2.0}, coefficient{3.0}};
 
+    static_assert(poly::evaluate(
+                      poly::tuned<
+                          polygnition::target::profile::x86_amd_zen3>,
+                      p, 2.0, 0.5) == 14.5);
     static_assert(poly::evaluate(poly::multivariate_horner, p, 2.0, 0.5) ==
                   14.5);
   };

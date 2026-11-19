@@ -3,6 +3,15 @@
 `polygnition` is a small, header-only C++23 library for dense polynomials that
 need to disappear into the generated code.
 
+Give it coefficients. Call `p(x)`. When the compiler can see the degree,
+coefficient type, argument type, and target profile, `polygnition` selects an
+evaluation strategy at compile time: Horner for the small and general case,
+Dorn decompositions for wider dependency graphs, Knuth's recurrence for real
+polynomials at complex points, Motzkin's degree-4 form for safe static quartics,
+and multivariate Horner when the coefficients are polynomials too. Estrin and a
+compensated Horner path are exposed as explicit strategies when dependency-tree
+shape or tighter forward error matters more than the default.
+
 ```cpp
 #include <polygnition/poly.hpp>
 
@@ -117,6 +126,7 @@ struct response_t {
 
 | Strategy | Use it for |
 | --- | --- |
+| `p(x)` / `poly::evaluate(poly::automatic, p, x)` | Compile-time latency selection by degree, coefficient type, argument type, storage kind, element width, lane count, coefficient shape, and target profile. `poly::evaluate(poly::tuned<Profile>, p, x)` makes an explicit target profile part of the call type. |
 | `poly::horner` | Small degrees, integral rings, custom rings, and the boring reliable baseline. |
 | `poly::estrin` | Explicit shorter dependency trees by recursively evaluating coefficient pairs in powers of `x²`. |
 | `poly::dorn<K>` | Medium and high-degree floating-point polynomials where extra independent multiply chains expose instruction-level parallelism. |
@@ -125,6 +135,10 @@ struct response_t {
 | `poly::motzkin` | Degree-4 floating-point polynomials with a non-zero leading coefficient, especially static quartics whose constexpr cancellation estimate is safe or runtime quartics preprocessed once with `poly::preprocess_motzkin`. |
 | `poly::compensated` | Error-free-transform Horner for users who want a high-accuracy explicit path while staying constexpr-friendly in C++23. |
 | `poly::multivariate_horner` | Polynomials whose coefficients are themselves callable polynomials. |
+
+Profile-selected multivariate evaluation carries the requested profile through
+every coefficient evaluation and error bound. Explicit
+`poly::multivariate_horner` retains the coefficient's direct-call semantics.
 
 `polygnition/knuth_eve.hpp` adds a preprocessed Knuth-Eve evaluator for users
 who can supply the roots of the odd part of `p(x + shift)`. Raw polynomials are
@@ -152,6 +166,13 @@ The codegen contract checks that constexpr-preprocessed Knuth-Eve evaluation
 stays straight-line FMA code with no runtime preprocessing. Its error bound is
 computed on the preprocessed quadratic-chain representation, so it stays useful
 even when the source coefficients are no longer in hand.
+
+## C++23 implementation notes
+
+Static literals carry their coefficients in the type. At compile time, scalar
+selection searches the tuning table in order and checks evaluator conformance
+only for matching rows. If none qualifies, it checks the subject's native
+strategy. Knuth's recurrence uses the shared indexed fold for its two accumulators.
 
 ## Algebra helpers
 
@@ -196,6 +217,11 @@ product retains.
 `poly.hpp`.  It is prefixed, implementation-only, and shared by follow-on
 headers that participate in the same inline/codegen contract.
 
+Specialize extension traits in `polygnition::polynomial`: `evaluation_scheme`,
+`polynomial_subject_traits`, `coefficient_embedding_traits`,
+`coefficient_lift_traits`, and `rebind_value_storage_like`. Multivariate Horner remains a separate explicit
+algorithm, not an `evaluation_scheme`.
+
 A coefficient-bearing polynomial subject is a sized random-access range of
 exactly `degree + 1` coefficients. `p[i]` and iteration follow the dense
 high-to-low storage order `[c_n, ..., c_0]`, while `p.coeff(degree)` provides
@@ -204,6 +230,101 @@ value or reference. Built-in polynomial types additionally provide
 `p.template coeff<Degree>()` for compile-time degree checks.
 `polynomial_subject_traits` describes subject metadata and does not customize
 ordinary coefficient access.
+
+## Accuracy contracts
+
+`poly::error_bound(p, xmax)` is the automatic/tuned shorthand, matching the
+default `p(x)` / `poly::evaluate(poly::automatic, p, x)` path.  The
+strategy-aware form, `poly::error_bound(strategy, p, xmax)`, uses the same
+magnitude contract and covers the built-in evaluators: automatic/tuned dispatch,
+Horner, Estrin, Dorn, Motzkin, Knuth complex evaluation, compensated Horner, and
+multivariate Horner. For complex arguments, pass a complex or split-complex
+component envelope; the returned scalar bounds the componentwise 1-norm error,
+which also bounds `std::abs(error)`. Schemes with the explicit complex-radius
+contract described below additionally accept a scalar radius.
+
+Strategy bounds lift the input envelope into a structural magnitude/roundoff
+algebra and run the ordinary evaluator over it. The lift preserves scalar,
+complex, split-complex, and coefficient-polynomial shapes; one recursive
+projection then returns the componentwise 1-norm and longest rounding path.
+There is no parallel operation table to maintain. A scheme whose evaluation is
+valid over this algebra inherits the evaluation-roundoff contract from its
+compute type and evaluator. Source-relative bounds additionally require
+identity preparation or an explicit preparation-error contract. The compensated
+path keeps its theorem-specific composition, while multivariate Horner obtains
+its outer rounding path by replaying the same Horner fold.
+
+For a source quartic, a Motzkin bound combines preprocessing error with
+evaluation roundoff while both the source and its transformed representation are
+available. A `motzkin_preprocessed_t` instead denotes the exact polynomial
+represented by its five stored parameters, so a bound requested directly on
+that aggregate covers evaluation roundoff only. This keeps the representation
+small and transparent; compute a source-relative bound before discarding the
+source when that distinction matters. Motzkin, Knuth, and Knuth-Eve declare the
+complex-radius contract, so a scalar radius is lifted to the conservative
+component box `{radius, radius}` before the same evaluator is replayed. Explicit
+complex and split-complex envelopes retain their component magnitudes.
+
+For a control loop or root-polishing residual, compare the baseline Horner
+budget with the compensated path before deciding whether the extra arithmetic is
+worth it:
+
+```cpp
+constexpr auto residual = poly::literal<1.0, -3.0, 3.0, -1.0>(); // (x - 1)^3
+auto const horner_residual_error = poly::error_bound(poly::horner, residual, 1.01);
+auto const compensated_residual_error =
+    poly::error_bound(poly::compensated, residual, 1.01);
+```
+
+For throughput-oriented scalar kernels, use the same envelope for the explicit
+dependency tree you ask the compiler to emit:
+
+```cpp
+constexpr auto tone_curve = poly::literal<0.0125, -0.08, 0.21, -0.19,
+                                          0.92, 0.04>();
+auto const estrin_tone_error = poly::error_bound(poly::estrin, tone_curve, 1.0);
+auto const dorn_tone_error = poly::error_bound(poly::dorn<2>, tone_curve, 1.0);
+```
+
+For a static radial lens quartic, the automatic bound follows the selected path;
+the explicit Motzkin bound is also available when you choose that representation
+on purpose:
+
+```cpp
+constexpr auto radial_scale = poly::literal<0.001621, -0.009271, 0.026731,
+                                            -0.041442, 1.0>();
+auto const selected_scale_error = poly::error_bound(poly::automatic, radial_scale, 1.0);
+auto const motzkin_scale_error = poly::error_bound(poly::motzkin, radial_scale, 1.0);
+```
+
+For filter sweeps on the unit circle, the Knuth bound tracks the real-coefficient
+complex recurrence instead of pretending the call used generic complex Horner:
+
+```cpp
+constexpr auto b = poly::literal<0.206572083826147,
+                                 0.413144167652294,
+                                 0.206572083826147>();
+auto const numerator_error = poly::error_bound(poly::knuth, b, 1.0);
+```
+
+For polynomial surfaces, multivariate Horner composes the outer error with the
+selected bounds of the coefficient polynomials:
+
+```cpp
+using line_t = poly::polynomial_t<double, 1>;
+constexpr auto saddle = poly::polynomial_t<line_t, 1>{line_t{0.25, -0.5},
+                                                      line_t{1.5, 2.0}};
+auto const saddle_error =
+    poly::error_bound(poly::multivariate_horner, saddle, 1.0, 1.0);
+```
+
+The bounds are absolute forward-error envelopes under the usual IEEE
+round-to-nearest assumptions and no overflow/underflow in the evaluated
+expression. The test suite verifies the constexpr Horner formula against a
+constexpr double-double oracle and checks every built-in strategy against
+higher-precision reference evaluators. Static quartic selection still computes
+Motzkin preprocessing diagnostics in constant evaluation and only lets the
+automatic table pick Motzkin for shapes that pass that cancellation gate.
 
 The `poly::compensated` strategy implements an error-free-transform Horner path
 using Dekker `two_prod`/`two_sum`, avoiding a dependency on `std::fma` for
