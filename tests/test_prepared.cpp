@@ -98,6 +98,29 @@ concept can_prepare_quintic_for = requires(quintic p, Context context) {
   poly::prepare(generic_tuned{}, p, context);
 };
 
+template <typename Evaluator, typename Output>
+concept can_batch_as =
+    requires(Evaluator const &evaluator, std::array<double, 2> const &input,
+             std::array<Output, 2> &output) {
+      evaluator(poly::batch_input(input), poly::batch_output(output));
+    };
+
+template <typename Evaluator>
+concept can_float_batch =
+    requires(Evaluator const &evaluator, std::array<float, 2> const &input,
+             std::array<float, 2> &output) {
+      evaluator(poly::batch_input(input), poly::batch_output(output));
+    };
+
+template <typename Evaluator, typename Output>
+concept can_split_batch_as =
+    requires(Evaluator const &evaluator, std::array<double, 2> const &real,
+             std::array<double, 2> const &imag, std::array<Output, 2> &out_real,
+             std::array<Output, 2> &out_imag) {
+      evaluator(poly::split_complex_input(real, imag),
+                poly::split_complex_output(out_real, out_imag));
+    };
+
 static_assert(!can_borrow_temporary<quadratic>);
 static_assert(!can_make_borrowed_temporary<quadratic>);
 static_assert(!can_make_borrowed_xvalue<quadratic>);
@@ -117,12 +140,31 @@ static_assert(!can_bound_source<polygnition::test::one_way_algorithm,
                                 quadratic>);
 static_assert(can_prepare_quintic_for<
               poly::evaluation_context<polygnition::lanes<double, 4>>>);
+static_assert(
+    can_prepare_quintic_for<
+        poly::evaluation_context<double, poly::evaluation_intent::throughput>>);
+static_assert(
+    !can_prepare_quintic_for<poly::evaluation_context<
+        polygnition::lanes<double, 4>, poly::evaluation_intent::throughput>>);
+
 constexpr auto static_quadratic = poly::literal<1.0, -2.0, 3.0>();
 constexpr auto static_bound = poly::bind(poly::automatic, static_quadratic);
 constexpr auto static_prepared = poly::prepare(poly::horner, static_quadratic);
 static_assert(sizeof(static_bound) == 1);
 static_assert(sizeof(static_prepared) == 1);
 static_assert(static_bound(0.25) == static_prepared(0.25));
+
+using real_batch_evaluator =
+    decltype(poly::prepare(generic_tuned{}, poly::polynomial_t<double, 20>{},
+                           poly::for_throughput_argument<double>));
+using split_batch_evaluator = decltype(poly::prepare(
+    generic_tuned{}, poly::polynomial_t<double, 12>{},
+    poly::for_throughput_argument<polygnition::split_complex<double>>));
+static_assert(can_batch_as<real_batch_evaluator, double>);
+static_assert(!can_batch_as<real_batch_evaluator, std::string>);
+static_assert(!can_float_batch<real_batch_evaluator>);
+static_assert(can_split_batch_as<split_batch_evaluator, double>);
+static_assert(!can_split_batch_as<split_batch_evaluator, std::string>);
 
 template <typename Evaluator, typename PointEvaluator>
 void expect_pointwise_map(Evaluator const &evaluator,
@@ -175,6 +217,50 @@ int main() {
     constexpr auto pre = poly::preprocess_knuth_eve(p, std::array{5.0, -7.0});
     constexpr auto evaluator = poly::prepare(poly::knuth_eve, pre);
     static_assert(evaluator(0.25) == pre(0.25));
+  };
+
+  ut::test("every retained schedule is the same pointwise map") = [] {
+    auto const p = poly::polynomial_t<double, 20>{
+        0.25, -0.5, 0.75, -1.0, 1.25, -1.5, 1.75, -2.0, 2.25, -2.5, 2.75,
+        -3.0, 3.25, -3.5, 3.75, -4.0, 4.25, -4.5, 4.75, -5.0, 5.25};
+    auto const prepared = poly::prepare(generic_tuned{}, p,
+                                        poly::for_throughput_argument<double>);
+    auto const bound = poly::bind(poly::automatic, p);
+    // Automatic latency and throughput may select different recurrences.
+    // Compare batches exactly with the point evaluator of their selected plan.
+    using batch_algorithm =
+        typename poly::selected_batch_t<decltype(p), double>::algorithm_type;
+    auto const bound_point = poly::bind(batch_algorithm{}, p);
+
+    for (auto const size : {0, 1, 3, 4, 5, 7, 8, 9, 17}) {
+      auto input = std::vector<double>(static_cast<std::size_t>(size));
+      for (auto i = std::size_t{}; i < input.size(); ++i) {
+        input[i] = static_cast<double>(i) / 16.0 - 0.5;
+      }
+      expect_pointwise_map(prepared, input, prepared);
+      expect_pointwise_map(bound, input, bound_point);
+    }
+  };
+
+  ut::test("split layout is a codec for the same scalar map") = [] {
+    auto const p =
+        poly::polynomial_t<double, 5>{1.0, -2.0, 3.0, -4.0, 5.0, -6.0};
+    auto const evaluator = poly::prepare(
+        generic_tuned{}, p,
+        poly::for_throughput_argument<polygnition::split_complex<double>>);
+    auto const real = std::array{-0.75, -0.25, 0.0, 0.25, 0.75};
+    auto const imag = std::array{0.5, -0.5, 0.25, -0.25, 0.125};
+    auto out_real = std::array<double, real.size()>{};
+    auto out_imag = std::array<double, real.size()>{};
+
+    (void)evaluator(poly::split_complex_input(real, imag),
+                    poly::split_complex_output(out_real, out_imag));
+    for (auto i = std::size_t{}; i < real.size(); ++i) {
+      auto const expected =
+          evaluator(polygnition::split_complex<double>{real[i], imag[i]});
+      ut::expect(out_real[i] == expected.real);
+      ut::expect(out_imag[i] == expected.imag);
+    }
   };
 
   ut::test("partial schemes retain their direct customization") = [] {

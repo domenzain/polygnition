@@ -70,6 +70,10 @@ struct evaluation_context {
 template <typename Var, evaluation_intent Intent = evaluation_intent::latency>
 inline constexpr evaluation_context<Var, Intent> for_argument{};
 
+template <typename Var>
+inline constexpr evaluation_context<Var, evaluation_intent::throughput>
+    for_throughput_argument{};
+
 template <int K> inline constexpr algorithm::dorn_t<K> dorn{};
 template <target::profile Profile> inline constexpr algorithm::tuned_t<Profile> tuned{};
 inline constexpr auto automatic = tuned<target::configured>;

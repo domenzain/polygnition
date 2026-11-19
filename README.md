@@ -236,6 +236,33 @@ stays straight-line FMA code with no runtime preprocessing. Its error bound is
 computed on the preprocessed quadratic-chain representation, so it stays useful
 even when the source coefficients are no longer in hand.
 
+`polygnition/prepared.hpp` prepares an evaluator for repeated use. It performs
+preprocessing once and can select a strategy for an intended argument shape:
+
+```cpp
+auto evaluator = poly::prepare(poly::horner, p);
+auto pre = poly::prepare(poly::motzkin, quartic); // preprocesses once
+
+// Select using the coefficient type as the default scalar argument.
+auto selected = poly::prepare(poly::automatic, static_quartic);
+
+// Or make the intent and argument shape explicit.
+auto batched = poly::prepare(poly::automatic, wide_poly,
+                             poly::for_throughput_argument<double>);
+
+auto const y = evaluator(x);
+evaluator(xs, out);
+```
+
+The evaluator stores an algorithm, a representation, and a zero-storage
+execution plan, all `[[no_unique_address]]`. `prepare(strategy, p)` stores the
+representation accepted by that strategy: identity for schemes such as
+Horner/Dorn/Estrin, a preprocessed form for Motzkin and Knuth-Eve, and the
+selected concrete strategy for `automatic`/`tuned` when an argument context is
+supplied or can be inferred. Throughput preparation also retains the selected
+target profile, logical batch argument, lane width, and unroll factor. Later
+contiguous or split-complex batch calls execute that exact plan without
+preparing the stored representation again.
 By default the evaluator stores its representation by value, so it is independent
 of the source object's lifetime. Static polynomials remain one byte. For a large
 runtime polynomial whose lifetime is managed elsewhere,
@@ -263,12 +290,20 @@ Automatic dispatch is inspectable without reaching into implementation detail:
 `poly::selected_algorithm_t<P, X>` names the default point-evaluation strategy
 (latency for scalar shapes, throughput for packed value shapes), and
 `poly::selected_algorithm_t_for<Profile, P, X>` includes an explicit target
-profile. Prepare for a particular scalar argument using `poly::for_argument<X>`.
+profile. For preparation, `poly::for_argument<X>` and
+`poly::for_throughput_argument<X>` expose the same public `evaluation_intent`
+axis so callers can materialize the selected representation before a repeated
+evaluation context. A throughput `X` is the logical batch element (`double`,
+`std::complex<double>`, or `polygnition::split_complex<double>`), while the
+tuner owns the physical lane width; packed lane wrappers are therefore rejected
+as throughput preparation contexts. Explicit latency contexts remain point
+shapes rather than being rewritten for SIMD or split-complex wrappers.
 For same-type contiguous batch evaluation, `poly::selected_batch_t<P, X>` and
 `poly::selected_batch_t_for<Profile, P, X>` additionally expose
 `algorithm_type`, `argument_type`, `target_profile`, `lanes`, and `unroll`;
 AoS complex and custom scalar batches report scalar lanes, while split-complex
-batches can report packed lanes.
+batches can report packed lanes. A throughput-prepared evaluator exposes the
+same metadata through its `plan_type`.
 
 The built-in target profiles are in `polygnition/target.hpp`:
 

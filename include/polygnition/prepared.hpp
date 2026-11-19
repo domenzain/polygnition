@@ -15,16 +15,33 @@ concept selector_can_prepare_for =
     selectable_evaluation_arguments_for<algorithm::tuned_t<Profile>, P, Var> &&
     (selectable_algorithm_choice_available<Profile, Intent, P, Var>());
 
-template <typename Evaluator, typename... Args>
+template <target::profile Profile, typename P, typename Var>
+concept selector_can_prepare_batch_for =
+    (value_shape_t<std::remove_cvref_t<Var>>::lane_count == 1) &&
+    selectable_batch_argument<std::remove_cvref_t<P>,
+                              std::remove_cvref_t<Var>> &&
+    (selectable_batch_choice_available<Profile, std::remove_cvref_t<P>,
+                                       std::remove_cvref_t<Var>>());
+
+struct direct_prepared_plan_t {};
+
+template <typename Plan, typename Evaluator, typename... Args>
   requires requires(Evaluator evaluator, Args &&...args) {
     evaluator(std::forward<Args>(args)...);
-  } || requires(Evaluator evaluator, Args &&...args) {
-    map_batch(evaluator, std::forward<Args>(args)...);
-  }
+  } || (retained_batch_plan<Plan> &&
+        requires(Plan plan, Evaluator evaluator, Args &&...args) {
+             map_batch(plan, evaluator, std::forward<Args>(args)...);
+           }) ||
+           (!retained_batch_plan<Plan> &&
+            requires(Evaluator evaluator, Args &&...args) {
+             map_batch(evaluator, std::forward<Args>(args)...);
+           })
 [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr decltype(auto)
-invoke_prepared(Evaluator evaluator, Args &&...args) {
+invoke_prepared(Plan plan, Evaluator evaluator, Args &&...args) {
   if constexpr (requires { evaluator(std::forward<Args>(args)...); }) {
     return evaluator(std::forward<Args>(args)...);
+  } else if constexpr (retained_batch_plan<Plan>) {
+    return map_batch(plan, evaluator, std::forward<Args>(args)...);
   } else {
     return map_batch(evaluator, std::forward<Args>(args)...);
   }
@@ -54,32 +71,40 @@ bound_t(Algorithm, Subject) -> bound_t<Algorithm, Subject>;
 // A prepared evaluator always retains the representation consumed by the
 // scheme.  Scalar and batch calls therefore share one unary evaluator and
 // never invoke scheme preparation again.
-template <typename Algorithm, typename Representation>
+template <typename Algorithm, typename Representation,
+          typename Plan = detail::direct_prepared_plan_t>
 struct prepared_t {
   using algorithm_type = Algorithm;
   using representation_type = Representation;
+  using plan_type = Plan;
   using evaluator_type =
       detail::prepared_evaluator<Algorithm,
                                  std::remove_reference_t<Representation>>;
 
   [[no_unique_address]] Algorithm algorithm;
   [[no_unique_address]] Representation representation;
+  [[no_unique_address]] Plan plan{};
 
   template <typename... Args>
-    requires requires(evaluator_type evaluator,
+    requires requires(Plan retained_plan, evaluator_type evaluator,
                       Args &&...args) {
-      detail::invoke_prepared(evaluator,
+      detail::invoke_prepared(retained_plan, evaluator,
                               std::forward<Args>(args)...);
     }
   [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr decltype(auto)
   operator()(Args &&...args) const {
-    return detail::invoke_prepared(evaluator_type{algorithm, representation},
+    return detail::invoke_prepared(plan,
+                                   evaluator_type{algorithm, representation},
                                    std::forward<Args>(args)...);
   }
 };
 
 template <typename Algorithm, typename Representation>
 prepared_t(Algorithm, Representation) -> prepared_t<Algorithm, Representation>;
+
+template <typename Algorithm, typename Representation, typename Plan>
+prepared_t(Algorithm, Representation, Plan)
+    -> prepared_t<Algorithm, Representation, Plan>;
 
 namespace detail {
 struct own_representation {
@@ -100,7 +125,7 @@ struct borrow_representation {
   }
 };
 
-template <typename Storage, typename Algorithm, typename P>
+template <typename Plan, typename Storage, typename Algorithm, typename P>
   requires(!algorithm_selector<Algorithm>) &&
           ((has_evaluation_scheme<Algorithm> &&
             requires(Algorithm algorithm, P &&p) {
@@ -109,11 +134,11 @@ template <typename Storage, typename Algorithm, typename P>
            (!has_evaluation_scheme<Algorithm> &&
             executable_algorithm<Algorithm>))
 [[nodiscard]] constexpr auto make_prepared(Algorithm algorithm, P &&p,
-                                           Storage storage) {
+                                           Plan plan, Storage storage) {
   auto const capture = [&]<typename Rep>(Rep &&representation) {
     using stored_t = decltype(storage(std::forward<Rep>(representation)));
-    return prepared_t<Algorithm, stored_t>{
-        algorithm, storage(std::forward<Rep>(representation))};
+    return prepared_t<Algorithm, stored_t, Plan>{
+        algorithm, storage(std::forward<Rep>(representation)), plan};
   };
   if constexpr (has_evaluation_scheme<Algorithm>) {
     return capture(scheme_prepare(algorithm, std::forward<P>(p)));
@@ -150,26 +175,29 @@ template <typename Algorithm, typename P>
 template <typename Algorithm, typename P>
   requires requires(Algorithm algorithm, P &&p) {
     detail::make_prepared(algorithm, std::forward<P>(p),
+                          detail::direct_prepared_plan_t{},
                           detail::own_representation{});
   }
 [[nodiscard]] constexpr auto prepare(Algorithm algorithm, P &&p) {
   return detail::make_prepared(algorithm, std::forward<P>(p),
+                               detail::direct_prepared_plan_t{},
                                detail::own_representation{});
 }
 
 template <typename Algorithm, typename P>
   requires requires(Algorithm algorithm, P const &p) {
-    detail::make_prepared(algorithm, p,
+    detail::make_prepared(algorithm, p, detail::direct_prepared_plan_t{},
                           detail::borrow_representation{});
   }
 [[nodiscard]] constexpr auto prepare(Algorithm algorithm, borrowed_t<P> p) {
   return detail::make_prepared(algorithm, p.get(),
+                               detail::direct_prepared_plan_t{},
                                detail::borrow_representation{});
 }
 
 template <typename Algorithm, typename P>
   requires requires(Algorithm algorithm, P const &p) {
-    detail::make_prepared(algorithm, p,
+    detail::make_prepared(algorithm, p, detail::direct_prepared_plan_t{},
                           detail::borrow_representation{});
   }
 [[nodiscard]] constexpr auto prepare(Algorithm algorithm,
@@ -186,6 +214,19 @@ template <target::profile Profile, typename P, typename Var,
   constexpr auto selected =
       detail::select_algorithm_for<Profile, Intent, P, Var>();
   return prepare(selected, std::forward<P>(p));
+}
+
+template <target::profile Profile, typename P, typename Var>
+  requires detail::selector_can_prepare_batch_for<Profile, P, Var>
+[[nodiscard]] constexpr auto
+prepare(algorithm::tuned_t<Profile>, P &&p,
+        evaluation_context<Var, evaluation_intent::throughput>) {
+  using subject_t = std::remove_cvref_t<P>;
+  using argument_t = std::remove_cvref_t<Var>;
+  using plan_t = detail::selected_batch_t_for<Profile, subject_t, argument_t>;
+  using algorithm_t = typename plan_t::algorithm_type;
+  return detail::make_prepared(algorithm_t{}, std::forward<P>(p), plan_t{},
+                               detail::own_representation{});
 }
 
 template <target::profile Profile, typename P>
@@ -209,7 +250,7 @@ template <typename Algorithm, typename P>
 }
 
 template <target::profile Profile, typename Algorithm, typename Representation,
-          typename X>
+          typename Plan, typename X>
   requires requires(Algorithm algorithm, Representation const &representation,
                     X const &xmax) {
     detail::scheme_error_bound(algorithm, representation, xmax);
@@ -217,7 +258,7 @@ template <target::profile Profile, typename Algorithm, typename Representation,
                 X const &xmax) { error_bound(algorithm, representation, xmax); }
 [[nodiscard]] constexpr auto
 tag_invoke(error_bound_t, algorithm::tuned_t<Profile>,
-           prepared_t<Algorithm, Representation> const &prepared,
+           prepared_t<Algorithm, Representation, Plan> const &prepared,
            X const &xmax) {
   if constexpr (requires {
                   detail::scheme_error_bound(

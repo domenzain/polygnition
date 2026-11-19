@@ -462,6 +462,23 @@ map_batch(Evaluator evaluator, Transport transport) ->
       evaluator, transport);
 }
 
+template <typename Plan, typename Evaluator, batch_transport Transport>
+  requires batch_mappable<Evaluator, Transport> &&
+           requires {
+             typename Plan::argument_type;
+             Plan::lanes;
+             Plan::unroll;
+           } &&
+           std::same_as<typename Plan::argument_type,
+                        typename Transport::scalar_argument_type>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+map_batch(Plan, Evaluator evaluator, Transport transport) ->
+    typename Transport::result_type {
+  return map_batch_transport<static_cast<std::size_t>(Plan::lanes),
+                             static_cast<std::size_t>(Plan::unroll)>(evaluator,
+                                                                     transport);
+}
+
 } // namespace detail
 
 template <typename T> struct batch_input_t {
@@ -663,6 +680,7 @@ struct tuned_batch_plan_t {
   static_assert(Lanes > 0, "batch plan needs at least one lane");
   static_assert(Unroll > 0, "batch plan needs positive unroll");
 
+  using batch_plan_marker = void;
   using argument_type = std::remove_cvref_t<Argument>;
   using algorithm_type = Algorithm;
   static constexpr auto target_profile = Profile;
@@ -697,6 +715,16 @@ using selected_batch_t_for = decltype(select_batch_for<Cpu, P, X>());
 
 template <typename P, typename X>
 using selected_batch_t = selected_batch_t_for<target::configured, P, X>;
+
+template <typename Plan>
+concept retained_batch_plan = requires {
+  typename Plan::batch_plan_marker;
+  typename Plan::argument_type;
+  typename Plan::algorithm_type;
+  Plan::target_profile;
+  Plan::lanes;
+  Plan::unroll;
+};
 
 template <target::profile Cpu, typename P, typename X, typename R>
 concept selectable_batch_output =
@@ -907,6 +935,16 @@ template <typename Evaluator, typename... Args>
 [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr decltype(auto)
 map_batch(Evaluator evaluator, Args... args) {
   return map_batch(evaluator, make_batch_transport(args...));
+}
+
+template <retained_batch_plan Plan, typename Evaluator, typename... Args>
+  requires batch_transport_arguments<Args...> &&
+           requires(Plan plan, Evaluator evaluator, Args... args) {
+             map_batch(plan, evaluator, make_batch_transport(args...));
+           }
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr decltype(auto)
+map_batch(Plan plan, Evaluator evaluator, Args... args) {
+  return map_batch(plan, evaluator, make_batch_transport(args...));
 }
 
 } // namespace detail

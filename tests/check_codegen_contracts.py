@@ -158,6 +158,8 @@ def check(args, build_dir: Path):
         assembly, "polygnition_codegen_batch_knuth_eve_degree5")
     batch_automatic_degree20 = function_body(
         assembly, "polygnition_codegen_batch_automatic_degree20")
+    batch_prepared_throughput_degree20 = function_body(
+        assembly, "polygnition_codegen_batch_prepared_throughput_degree20")
     batch_bound_degree20 = function_body(
         assembly, "polygnition_codegen_batch_bound_degree20")
     batch_automatic_float_degree20 = function_body(
@@ -238,6 +240,12 @@ def check(args, build_dir: Path):
             "automatic batch evaluation should lower to packed FMA instructions")
     reject(r"\bcall\b", loop_bodies(batch_automatic_degree20),
            "automatic batch evaluation should inline the vectorized loop body")
+    if (instruction_mnemonics(batch_prepared_throughput_degree20) !=
+            instruction_mnemonics(batch_automatic_degree20)):
+        raise AssertionError(
+            "throughput-prepared batch no longer matches direct tuned batch instruction shape")
+    reject(r"\bcall\b", loop_bodies(batch_prepared_throughput_degree20),
+           "throughput-prepared batch should inline its retained execution plan")
     if (instruction_mnemonics(batch_bound_degree20) !=
             instruction_mnemonics(batch_automatic_degree20)):
         raise AssertionError(

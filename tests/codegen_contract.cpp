@@ -178,6 +178,16 @@ polygnition_codegen_batch_automatic_degree20(double const *xs, double *out,
 }
 
 extern "C" [[gnu::noinline, gnu::used]] void
+polygnition_codegen_batch_prepared_throughput_degree20(double const *xs,
+                                                       double *out,
+                                                       std::size_t n) {
+  constexpr auto evaluator = poly::prepare(
+      poly::tuned<polygnition::target::profile::generic>, make_literal<20>(),
+      poly::for_throughput_argument<double>);
+  (void)evaluator(std::span<double const>{xs, n}, std::span<double>{out, n});
+}
+
+extern "C" [[gnu::noinline, gnu::used]] void
 polygnition_codegen_batch_bound_degree20(double const *xs, double *out,
                                             std::size_t n) {
   constexpr auto evaluator = poly::bind(poly::automatic, make_literal<20>());
@@ -244,6 +254,7 @@ int main() {
                             0.25,  0.5,  0.75,  1.0,  1.25, 1.5,
                             1.75,  2.0,  2.25,  2.5,  2.75};
   double batch_out[17]{};
+  double prepared_batch_out[17]{};
   double motzkin_out[17]{};
   double knuth_eve_out[17]{};
   double split_real[17]{};
@@ -262,6 +273,8 @@ int main() {
   }
   polygnition_codegen_complex_coeff_real_horner(0.875, complex_coeff_out);
   polygnition_codegen_batch_automatic_degree20(batch_xs, batch_out, 17);
+  polygnition_codegen_batch_prepared_throughput_degree20(
+      batch_xs, prepared_batch_out, 17);
   polygnition_codegen_batch_automatic_float_degree20(batch_xs_f, batch_out_f,
                                                      17);
   polygnition_codegen_batch_preprocessed_motzkin(batch_xs, motzkin_out, 17);
@@ -282,6 +295,9 @@ int main() {
         poly::evaluate(poly::horner, make_literal<20>(), batch_xs[i]);
     if (!close_relative(batch_out[i], expected, 1e-12)) {
       return 10;
+    }
+    if (!close_relative(prepared_batch_out[i], batch_out[i], 1e-12)) {
+      return 19;
     }
     auto const expected_f = poly::evaluate(poly::horner, make_float_literal<20>(),
                                            batch_xs_f[i]);

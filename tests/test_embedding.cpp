@@ -153,4 +153,19 @@ concept foldable = requires {
 static_assert(!foldable<void_step>);
 } // namespace
 
-int main() {}
+int main() {
+  ut::test("embedding_composes_with_preparation_and_batching") = [] {
+    using namespace embedding_test;
+    auto const prepared =
+        poly::prepare(poly::automatic, p, poly::for_argument<argument<3>>);
+    std::array const inputs{argument<3>{0.0}, argument<3>{1.0},
+                            argument<3>{2.0}};
+    std::array<state<3, 3>, 3> outputs{};
+    (void)poly::evaluate(poly::horner, p, std::span<argument<3> const>{inputs},
+                         std::span<state<3, 3>>{outputs});
+    for (std::size_t i = 0; i < inputs.size(); ++i) {
+      ut::expect(outputs[i].value == p(inputs[i].value));
+      ut::expect(prepared(inputs[i]).value == outputs[i].value);
+    }
+  };
+}

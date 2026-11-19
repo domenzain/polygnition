@@ -971,6 +971,7 @@ int main() {
     check([&](auto in, auto out) { (void)poly::evaluate(poly::horner, p, in, out); });
     check([&](auto in, auto out) { (void)poly::evaluate(poly::automatic, p, in, out); });
     check(poly::prepare(poly::horner, p));
+    check(poly::prepare(poly::automatic, p, poly::for_throughput_argument<double>));
   };
 
   ut::test("batch_descriptors_match_raw_spans") = [] {
