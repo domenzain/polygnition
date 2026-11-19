@@ -272,6 +272,30 @@ template <typename T>
 concept split_complex_like = is_split_complex_v<T>;
 
 
+template <typename T>
+concept simd_like =
+    requires(std::remove_cvref_t<T> value,
+             typename std::remove_cvref_t<T>::value_type scalar) {
+      typename std::remove_cvref_t<T>::value_type;
+      { std::remove_cvref_t<T>::size() } -> std::convertible_to<std::size_t>;
+      std::remove_cvref_t<T>{scalar};
+      { value + value } -> std::same_as<std::remove_cvref_t<T>>;
+      { value - value } -> std::same_as<std::remove_cvref_t<T>>;
+      { value * value } -> std::same_as<std::remove_cvref_t<T>>;
+    };
+
+template <typename T> struct scalar_value_type {
+  using type = std::remove_cvref_t<T>;
+};
+
+template <simd_like T> struct scalar_value_type<T> {
+  using type = typename std::remove_cvref_t<T>::value_type;
+};
+
+template <typename T>
+using scalar_value_type_t =
+    typename scalar_value_type<std::remove_cvref_t<T>>::type;
+
 template <typename> struct is_complex : std::false_type {};
 template <typename T> struct is_complex<std::complex<T>> : std::true_type {};
 template <typename T>
@@ -304,6 +328,15 @@ template <typename Bound, typename T>
   } else if constexpr (::polygnition::complex<value_type>) {
     return magnitude_bound<Bound>(value.real()) +
            magnitude_bound<Bound>(value.imag());
+  } else if constexpr (::polygnition::simd_like<value_type> && requires {
+                         value[std::size_t{}];
+                       }) {
+    auto out = Bound{};
+    for (auto i = std::size_t{}; i < value_type::size(); ++i) {
+      auto const lane = magnitude_bound<Bound>(value[i]);
+      out = out < lane ? lane : out;
+    }
+    return out;
   } else {
     auto const scalar = static_cast<Bound>(value);
     if constexpr (std::is_unsigned_v<std::remove_cvref_t<decltype(scalar)>>) {

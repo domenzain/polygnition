@@ -40,6 +40,7 @@ polygnition_add_test(test_knuth_domains)
 polygnition_add_test(test_accuracy_contracts)
 polygnition_add_test(test_taylor_series)
 polygnition_add_test(test_composition)
+polygnition_add_test(test_strategy_property_grid)
 
 find_package(Python3 COMPONENTS Interpreter)
 

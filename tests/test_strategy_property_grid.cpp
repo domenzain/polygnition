@@ -1,0 +1,101 @@
+#include <boost/ut.hpp>
+#include <array>
+#include <cmath>
+#include <complex>
+#include <limits>
+#include <polygnition/poly.hpp>
+#include <span>
+#include <type_traits>
+
+namespace poly = polygnition::polynomial;
+namespace ut = boost::ut;
+
+namespace {
+template <typename P>
+[[nodiscard]] auto long_double_horner(P const &p, long double x) -> long double {
+  auto y = 0.0L;
+  for (auto const &coeff : p) {
+    y = (y * x) + static_cast<long double>(coeff);
+  }
+  return y;
+}
+
+template <typename P>
+[[nodiscard]] auto complex_long_double_horner(
+    P const &p, std::complex<long double> z) -> std::complex<long double> {
+  auto y = std::complex<long double>{};
+  for (auto const &coeff : p) {
+    y = (y * z) + static_cast<long double>(coeff);
+  }
+  return y;
+}
+
+template <typename Algorithm, typename P>
+void check_real_strategy(Algorithm algorithm, P const &p,
+                         std::span<double const> xs, double tolerance) {
+  auto radius = 0.0;
+  for (auto const x : xs) {
+    radius = std::max(radius, std::abs(x));
+  }
+  auto const bound = poly::error_bound(algorithm, p, radius);
+  ut::expect(bound >= 0.0);
+  for (auto const x : xs) {
+    auto const got = static_cast<long double>(poly::evaluate(algorithm, p, x));
+    auto const oracle = long_double_horner(p, static_cast<long double>(x));
+    auto const error = std::abs(got - oracle);
+    ut::expect(error <= static_cast<long double>(bound) + tolerance)
+        << "strategy error bound should cover long-double oracle";
+  }
+}
+
+template <typename P>
+void check_real_scheme_grid(P const &p, std::span<double const> xs) {
+  check_real_strategy(poly::horner, p, xs, 4.0e-16);
+  check_real_strategy(poly::estrin, p, xs, 8.0e-16);
+  check_real_strategy(poly::dorn<2>, p, xs, 8.0e-16);
+}
+
+template <typename P>
+void check_complex_knuth_grid(P const &p) {
+  for (auto const z : std::array{std::complex<double>{0.25, -0.75},
+                                 std::complex<double>{-0.5, 0.125},
+                                 std::complex<double>{0.875, 0.375}}) {
+    auto const got = poly::evaluate(poly::knuth, p, z);
+    auto const oracle = complex_long_double_horner(
+        p, {static_cast<long double>(z.real()), static_cast<long double>(z.imag())});
+    auto const err = std::abs(std::complex<long double>{got.real(), got.imag()} -
+                              oracle);
+    auto const bound = poly::error_bound(poly::knuth, p, z);
+    ut::expect(err <= static_cast<long double>(bound) + 4.0e-16L);
+  }
+}
+
+using runtime_quadratic = poly::polynomial_t<double, 2>;
+
+static_assert(!poly::detail::coefficient_liftable_to<
+              double, std::complex<double>>);
+
+
+} // namespace
+
+int main() {
+  ut::test("scheme_grid_real_polynomials_match_long_double_reference") = [] {
+    auto const xs = std::array{-0.875, -0.25, 0.0, 0.375, 0.9};
+    check_real_scheme_grid(poly::polynomial_t<double, 6>{
+                               0.125, -1.75, 3.5, -0.0625, 8.0, -11.0, 0.5},
+                           xs);
+    check_real_scheme_grid(poly::polynomial_t<double, 12>{
+                               1.0, -0.5, 0.25, -0.125, 0.0625, -0.03125,
+                               0.015625, -0.0078125, 0.00390625, -0.001953125,
+                               0.0009765625, -0.00048828125, 0.000244140625},
+                           xs);
+  };
+
+  ut::test("complex_knuth_grid_matches_long_double_reference") = [] {
+    check_complex_knuth_grid(poly::polynomial_t<double, 2>{
+        0.206572083826147, 0.413144167652294, 0.206572083826147});
+    check_complex_knuth_grid(poly::polynomial_t<double, 8>{
+        0.03125, -0.125, 0.25, -0.5, 1.0, -1.5, 2.0, -2.5, 3.0});
+  };
+
+}

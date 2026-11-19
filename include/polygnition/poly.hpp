@@ -14,6 +14,11 @@
 #include <utility>
 
 namespace polygnition::polynomial {
+template <typename Bound, typename T>
+[[nodiscard]] constexpr auto magnitude_bound(T const &value) -> Bound {
+  return detail::magnitude_bound<Bound>(value);
+}
+
 namespace algorithm {
 struct horner_t {};
 struct knuth_t {};
@@ -117,6 +122,34 @@ concept automatically_evaluatable = requires(Subject const &subject,
                                              Vars &&...vars) {
   evaluate(subject, std::forward<Vars>(vars)...);
 };
+
+struct error_bound_t {
+  template <typename P, typename... Bounds>
+    requires requires(error_bound_t const &self, P const &p,
+                      Bounds &&...bounds) {
+      polygnition::tag_invoke(self, detail::native_algorithm<std::remove_cvref_t<P>>::value, p,
+                              std::forward<Bounds>(bounds)...);
+    }
+  [[nodiscard]] constexpr auto operator()(P const &p,
+                                          Bounds &&...bounds) const {
+    return polygnition::tag_invoke(*this, detail::native_algorithm<std::remove_cvref_t<P>>::value, p,
+                                   std::forward<Bounds>(bounds)...);
+  }
+
+  template <typename Algorithm, typename P, typename... Bounds>
+    requires requires(error_bound_t const &self, Algorithm algorithm, P const &p,
+                      Bounds &&...bounds) {
+      polygnition::tag_invoke(self, algorithm, p,
+                              std::forward<Bounds>(bounds)...);
+    }
+  [[nodiscard]] constexpr auto operator()(Algorithm algorithm, P const &p,
+                                          Bounds &&...bounds) const {
+    return polygnition::tag_invoke(*this, algorithm, p,
+                                   std::forward<Bounds>(bounds)...);
+  }
+};
+
+inline constexpr error_bound_t error_bound{};
 
 // A distinct empty base per tag preserves dense layout for nested polynomials.
 template <typename Tag> struct evaluatable_interface {
@@ -447,6 +480,10 @@ struct error_scalar<T, true> {
 template <typename T>
 using error_scalar_t = typename error_scalar<std::remove_cvref_t<T>>::type;
 
+// Error envelopes join scalar bounds, not coefficient domains.
+template <typename... T>
+  requires common_with_all<double, error_scalar_t<T>...>
+using bound_scalar_join_t = common_with_all_t<double, error_scalar_t<T>...>;
 template <typename T> concept lattice_value = arithmetic<T> || complex<T> || split_complex_like<T>;
 template <typename Coeff, typename Var, typename> struct coefficient_embedding_impl {};
 template <typename Coeff, typename Var>
@@ -1470,6 +1507,188 @@ template <typename Return, typename P, typename Var>
       recurrence_variable<Return>(x));
 }
 
+template <typename Bound, typename Roundoff>
+[[nodiscard]] constexpr auto gamma(std::size_t ops) -> Bound {
+  using roundoff_t = std::remove_cvref_t<Roundoff>;
+  auto const u = static_cast<Bound>(std::numeric_limits<roundoff_t>::epsilon()) /
+                 Bound{2};
+  auto const scaled = static_cast<Bound>(ops) * u;
+  return scaled < Bound{1}
+             ? scaled / (Bound{1} - scaled)
+             : std::numeric_limits<Bound>::infinity();
+}
+
+template <typename From, typename To>
+[[nodiscard]] consteval auto lossless_numeric_conversion() -> bool {
+  using source_t = scalar_value_type_t<std::remove_cvref_t<From>>;
+  using target_t = std::remove_cvref_t<To>;
+  if constexpr (!arithmetic<source_t> || !std::floating_point<target_t>) {
+    return false;
+  } else if constexpr (std::integral<source_t>) {
+    constexpr auto sign_bit = std::is_signed_v<source_t> ? 1 : 0;
+    return std::numeric_limits<target_t>::radix ==
+               std::numeric_limits<source_t>::radix &&
+           std::numeric_limits<target_t>::digits >=
+               std::numeric_limits<source_t>::digits &&
+           std::numeric_limits<target_t>::max_exponent >=
+               std::numeric_limits<source_t>::digits + sign_bit;
+  } else {
+    return std::numeric_limits<target_t>::radix ==
+               std::numeric_limits<source_t>::radix &&
+           std::numeric_limits<target_t>::digits >=
+               std::numeric_limits<source_t>::digits &&
+           std::numeric_limits<target_t>::max_exponent >=
+               std::numeric_limits<source_t>::max_exponent &&
+           std::numeric_limits<target_t>::min_exponent <=
+               std::numeric_limits<source_t>::min_exponent;
+  }
+}
+
+template <typename Bound, typename Roundoff>
+struct roundoff_trace {
+  using bound_type = Bound;
+  using roundoff_type = Roundoff;
+
+  Bound magnitude{};
+  std::size_t operations{};
+
+  constexpr roundoff_trace() = default;
+  constexpr roundoff_trace(Bound value_bound, std::size_t operation_count)
+      : magnitude(value_bound), operations(operation_count) {}
+
+  [[nodiscard]] constexpr auto error_bound() const -> Bound {
+    return gamma<Bound, Roundoff>(operations) * magnitude;
+  }
+
+  template <typename T>
+    requires(!std::same_as<std::remove_cvref_t<T>, roundoff_trace>) &&
+            (!complex<std::remove_cvref_t<T>>) &&
+            (!split_complex_like<std::remove_cvref_t<T>>) &&
+            (!coefficient_polynomial_subject<std::remove_cvref_t<T>>) &&
+            ((simd_like<std::remove_cvref_t<T>> &&
+              requires(T const &lanes) { lanes[std::size_t{}]; }) ||
+             requires(T const &scalar) { static_cast<Bound>(scalar); })
+  constexpr explicit(false) roundoff_trace(T const &value)
+      : magnitude(magnitude_bound<Bound>(value)),
+        operations(lossless_numeric_conversion<T, Roundoff>()
+                       ? std::size_t{}
+                       : std::size_t{1}) {}
+
+  [[nodiscard]] friend constexpr auto operator+(roundoff_trace a,
+                                                roundoff_trace b)
+      -> roundoff_trace {
+    auto const prior = a.operations < b.operations ? b.operations
+                                                   : a.operations;
+    return {a.magnitude + b.magnitude, prior + std::size_t{1}};
+  }
+
+  [[nodiscard]] friend constexpr auto operator-(roundoff_trace a,
+                                                roundoff_trace b)
+      -> roundoff_trace {
+    auto const prior = a.operations < b.operations ? b.operations
+                                                   : a.operations;
+    return {a.magnitude + b.magnitude, prior + std::size_t{1}};
+  }
+
+  [[nodiscard]] friend constexpr auto operator-(roundoff_trace a)
+      -> roundoff_trace {
+    return a;
+  }
+
+  [[nodiscard]] friend constexpr auto operator*(roundoff_trace a,
+                                                roundoff_trace b)
+      -> roundoff_trace {
+    return {a.magnitude * b.magnitude,
+            a.operations + b.operations + std::size_t{1}};
+  }
+};
+
+template <typename Bound, typename Roundoff>
+[[nodiscard]] constexpr auto
+summarize_trace(roundoff_trace<Bound, Roundoff> const &value)
+    -> roundoff_trace<Bound, Roundoff> {
+  return value;
+}
+
+template <split_complex_like T>
+  requires requires(typename std::remove_cvref_t<T>::value_type const &part) {
+    summarize_trace(part);
+  }
+[[nodiscard]] constexpr auto summarize_trace(T const &value) {
+  auto const real = summarize_trace(value.real);
+  auto const imag = summarize_trace(value.imag);
+  auto const operations =
+      real.operations < imag.operations ? imag.operations : real.operations;
+  using summary_t = std::remove_cvref_t<decltype(real)>;
+  return summary_t{real.magnitude + imag.magnitude, operations};
+}
+
+template <coefficient_polynomial_subject T>
+  requires requires(polynomial_coefficient_t<T> const &coefficient) {
+    summarize_trace(coefficient);
+  }
+[[nodiscard]] constexpr auto summarize_trace(T const &value) {
+  using summary_t = decltype(summarize_trace(value[0]));
+  auto summary = summary_t{};
+  for (auto const &coefficient : value) {
+    auto const next = summarize_trace(coefficient);
+    summary.magnitude += next.magnitude;
+    summary.operations = summary.operations < next.operations
+                             ? next.operations
+                             : summary.operations;
+  }
+  return summary;
+}
+
+template <typename ScalarTrace, typename X>
+  requires complex<std::remove_cvref_t<X>> ||
+           split_complex_like<std::remove_cvref_t<X>> ||
+           coefficient_polynomial_subject<std::remove_cvref_t<X>> ||
+           requires(X const &leaf) { ScalarTrace{leaf}; }
+[[nodiscard]] constexpr auto trace_envelope(X const &value) {
+  using value_type = std::remove_cvref_t<X>;
+  if constexpr (coefficient_polynomial_subject<value_type>) {
+    using coefficient_t = polynomial_coefficient_t<value_type>;
+    using trace_coefficient_t = std::remove_cvref_t<decltype(
+        trace_envelope<ScalarTrace>(std::declval<coefficient_t const &>()))>;
+    using envelope_t =
+        typename polynomial_subject_traits_t<value_type>::template rebind<
+            trace_coefficient_t, polynomial_subject_traits_t<value_type>::degree>;
+    auto envelope = envelope_t{};
+    std::ranges::transform(value, std::ranges::begin(envelope),
+                           [](auto const &coefficient) {
+                             return trace_envelope<ScalarTrace>(coefficient);
+                           });
+    return envelope;
+  } else if constexpr (complex<value_type>) {
+    return split_complex{trace_envelope<ScalarTrace>(value.real()),
+                         trace_envelope<ScalarTrace>(value.imag())};
+  } else if constexpr (split_complex_like<value_type>) {
+    return split_complex{trace_envelope<ScalarTrace>(value.real),
+                         trace_envelope<ScalarTrace>(value.imag)};
+  } else {
+    return ScalarTrace{value};
+  }
+}
+
+template <typename Value, typename ScalarTrace>
+using trace_envelope_t = std::remove_cvref_t<decltype(
+    trace_envelope<ScalarTrace>(std::declval<Value const &>()))>;
+
+struct complex_radius_trace_domain {};
+
+template <typename T>
+concept scalar_radius_domain_value =
+    arithmetic<std::remove_cvref_t<T>> ||
+    (simd_like<std::remove_cvref_t<T>> &&
+     !coefficient_polynomial_subject<std::remove_cvref_t<T>>);
+
+template <typename ScalarTrace, scalar_radius_domain_value X>
+[[nodiscard]] constexpr auto complex_radius_trace_argument(X const &xmax) {
+  auto const radius = trace_envelope<ScalarTrace>(xmax);
+  return split_complex<ScalarTrace>{radius, radius};
+}
+
 template <typename Algorithm>
 using evaluation_scheme = ::polygnition::polynomial::evaluation_scheme<Algorithm>;
 
@@ -1612,6 +1831,7 @@ struct evaluation_scheme_impl<algorithm::estrin_t>
 template <>
 struct evaluation_scheme_impl<algorithm::motzkin_t>
     : evaluation_scheme_base<algorithm::motzkin_t, false> {
+  using trace_domain = complex_radius_trace_domain;
 
   template <typename P>
     requires motzkin_polynomial_is_preprocessable_v<std::remove_cvref_t<P>>
@@ -1640,6 +1860,7 @@ struct evaluation_scheme_impl<algorithm::motzkin_t>
 
 template <typename Algorithm, bool UnitNorm>
 struct knuth_evaluation_scheme : evaluation_scheme_base<Algorithm> {
+  using trace_domain = complex_radius_trace_domain;
 
   template <typename P>
     requires coefficient_polynomial_subject<std::remove_cvref_t<P>> &&
@@ -1674,7 +1895,147 @@ template <>
 struct evaluation_scheme_impl<algorithm::knuth_unit_circle_t>
     : knuth_evaluation_scheme<algorithm::knuth_unit_circle_t, true> {};
 
+template <typename Algorithm>
+concept complex_radius_trace_scheme = std::same_as<
+    typename evaluation_scheme<std::remove_cvref_t<Algorithm>>::trace_domain,
+    complex_radius_trace_domain>;
+
+template <typename Algorithm, typename ScalarTrace, typename X>
+[[nodiscard]] constexpr auto trace_argument(X const &xmax) {
+  if constexpr (complex_radius_trace_scheme<Algorithm> &&
+                scalar_radius_domain_value<X>) {
+    return complex_radius_trace_argument<ScalarTrace>(xmax);
+  } else {
+    return trace_envelope<ScalarTrace>(xmax);
+  }
+}
+
+template <typename Algorithm, typename Rep, typename X>
+  requires has_evaluation_scheme<Algorithm> && requires {
+    typename scheme_compute_t<Algorithm, Rep, X>;
+    typename error_scalar_t<scheme_compute_t<Algorithm, Rep, X>>;
+    typename bound_scalar_join_t<scheme_compute_t<Algorithm, Rep, X>, X>;
+  } && std::floating_point<
+           error_scalar_t<scheme_compute_t<Algorithm, Rep, X>>>
+struct scheme_trace_context {
+  using compute_type = scheme_compute_t<Algorithm, Rep, X>;
+  using bound_type = bound_scalar_join_t<compute_type, X>;
+  using roundoff_type = error_scalar_t<compute_type>;
+  using scalar_trace_type = roundoff_trace<bound_type, roundoff_type>;
+  using trace_compute_type = std::conditional_t<
+      complex_radius_trace_scheme<Algorithm> &&
+          scalar_radius_domain_value<X>,
+      split_complex<scalar_trace_type>,
+      trace_envelope_t<compute_type, scalar_trace_type>>;
+  using trace_argument_type = decltype(
+      trace_argument<Algorithm, scalar_trace_type>(std::declval<X const &>()));
+};
+
+template <typename Rep>
+concept constant_representation =
+    polynomial_subject<std::remove_cvref_t<Rep>> &&
+    (polynomial_subject_traits_t<std::remove_cvref_t<Rep>>::degree == 0);
+
+template <typename Algorithm, typename Rep, typename X>
+  requires has_evaluation_scheme<Algorithm> && requires {
+    typename scheme_trace_context<Algorithm, Rep, X>::trace_compute_type;
+    typename scheme_trace_context<Algorithm, Rep, X>::trace_argument_type;
+  } &&
+  requires(Rep const &rep,
+           typename scheme_trace_context<Algorithm, Rep, X>::trace_argument_type
+               &trace) {
+    {
+      summarize_trace(
+          evaluation_scheme<std::remove_cvref_t<Algorithm>>::template eval<
+              typename scheme_trace_context<
+                  Algorithm, Rep, X>::trace_compute_type>(rep, trace))
+    } -> std::same_as<typename scheme_trace_context<
+        Algorithm, Rep, X>::scalar_trace_type>;
+  }
+[[nodiscard]] constexpr auto scheme_trace_error_bound(Algorithm,
+                                                      Rep const &rep,
+                                                      X const &xmax) {
+  using context_t = scheme_trace_context<Algorithm, Rep, X>;
+  using scheme_t = evaluation_scheme<std::remove_cvref_t<Algorithm>>;
+  auto const argument = [&] {
+    if constexpr (constant_representation<Rep>) {
+      return typename context_t::trace_argument_type{};
+    } else {
+      return trace_argument<Algorithm,
+                            typename context_t::scalar_trace_type>(xmax);
+    }
+  }();
+  auto const traced =
+      scheme_t::template eval<typename context_t::trace_compute_type>(rep,
+                                                                       argument);
+  return summarize_trace(traced).error_bound();
+}
+
+template <typename Algorithm, typename Rep, typename X>
+  requires has_evaluation_scheme<Algorithm> &&
+           (requires(Algorithm algorithm, Rep const &rep, X const &xmax) {
+             evaluation_scheme<std::remove_cvref_t<Algorithm>>::error_bound(
+                 algorithm, rep, xmax);
+           } || requires(Algorithm algorithm, Rep const &rep, X const &xmax) {
+             scheme_trace_error_bound(algorithm, rep, xmax);
+           })
+[[nodiscard]] constexpr auto scheme_error_bound(Algorithm algorithm,
+                                                Rep const &rep,
+                                                X const &xmax) {
+  using scheme_t = evaluation_scheme<std::remove_cvref_t<Algorithm>>;
+  if constexpr (requires { scheme_t::error_bound(algorithm, rep, xmax); }) {
+    return scheme_t::error_bound(algorithm, rep, xmax);
+  } else {
+    return scheme_trace_error_bound(algorithm, rep, xmax);
+  }
+}
+
+template <typename Algorithm, typename Subject>
+[[nodiscard]] consteval auto scheme_prepare_is_identity() -> bool {
+  using scheme_t = evaluation_scheme<std::remove_cvref_t<Algorithm>>;
+  if constexpr (requires { scheme_t::identity_prepare; }) {
+    if constexpr (scheme_t::identity_prepare) {
+      return true;
+    }
+  }
+  if constexpr (requires(Algorithm algorithm, Subject const &subject) {
+                  scheme_prepare(algorithm, subject);
+                }) {
+    using prepared_result_t = decltype(
+        scheme_prepare(std::declval<Algorithm>(),
+                       std::declval<Subject const &>()));
+    return std::is_lvalue_reference_v<prepared_result_t> &&
+           std::same_as<std::remove_cvref_t<prepared_result_t>,
+                        std::remove_cvref_t<Subject>>;
+  } else {
+    return false;
+  }
+}
+
+template <typename Algorithm, typename Subject, typename X>
+concept bounded_scheme_for = has_evaluation_scheme<Algorithm> &&
+    (scheme_prepare_is_identity<Algorithm, Subject>()) &&
+    requires(Algorithm algorithm, Subject const &subject, X const &xmax) {
+      scheme_error_bound(algorithm, scheme_prepare(algorithm, subject), xmax);
+    };
+
+template <typename Algorithm, typename Subject, typename X>
+  requires bounded_scheme_for<Algorithm, Subject, X>
+[[nodiscard]] constexpr auto bound_via_scheme(Algorithm algorithm,
+                                              Subject const &subject,
+                                              X const &xmax) {
+  return scheme_error_bound(algorithm, scheme_prepare(algorithm, subject), xmax);
+}
+
 } // namespace detail
+
+template <typename Algorithm, typename P, typename X>
+  requires detail::executable_algorithm<Algorithm> &&
+           detail::bounded_scheme_for<Algorithm, P, X>
+[[nodiscard]] constexpr auto tag_invoke(error_bound_t, Algorithm algorithm,
+                                        P const &p, X const &xmax) {
+  return detail::bound_via_scheme(algorithm, p, xmax);
+}
 
 template <typename Algorithm, typename P, typename V>
   requires detail::executable_algorithm<Algorithm> &&
