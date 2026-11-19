@@ -32,6 +32,7 @@ struct multivariate_horner_t {};
 struct estrin_t {};
 struct compensated_t {};
 struct knuth_eve_t {};
+struct newton_t {};
 
 template <target::profile Profile> struct tuned_t {
   static constexpr auto profile = Profile;
@@ -51,6 +52,7 @@ inline constexpr algorithm::multivariate_horner_t multivariate_horner{};
 inline constexpr algorithm::estrin_t estrin{};
 inline constexpr algorithm::compensated_t compensated{};
 inline constexpr algorithm::knuth_eve_t knuth_eve{};
+inline constexpr algorithm::newton_t newton{};
 
 // Public selection intent used by tuned evaluation and selection-aware
 // preparation.  The detail tables consume the same enum; exposing it keeps the
@@ -301,6 +303,7 @@ enum class strategy_category : unsigned {
   estrin,
   compensated,
   knuth_eve,
+  newton,
   dorn,
 };
 
@@ -1320,7 +1323,9 @@ fma_step(Accum accum, Var const &x, Coeff const &coeff)
   return polygnition::fma(accum, x, lift_coefficient<Seed>(coeff));
 }
 
-// Factor successive Horner steps by the shared square minus each quadratic root.
+// A Horner chain can vary both its factor and its addend at each step. Newton
+// interpolation uses x-node; Knuth-Eve uses a shared square minus a root.
+// Keep embedding and type-changing/graded accumulation in the same FMA fold.
 template <typename Seed, typename Accum, typename Factor, typename Coefficient,
           std::size_t... I>
 [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto

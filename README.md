@@ -236,6 +236,23 @@ stays straight-line FMA code with no runtime preprocessing. Its error bound is
 computed on the preprocessed quadratic-chain representation, so it stays useful
 even when the source coefficients are no longer in hand.
 
+`polygnition/newton.hpp` prepares an interpolation polynomial from distinct
+sample nodes while retaining its Newton basis:
+
+```cpp
+#include <polygnition/newton.hpp>
+
+auto interpolant = poly::preprocess_newton(
+    std::array{-1.0, 0.0, 1.0, 2.0}, std::array{-1.0, 1.0, 3.0, 11.0});
+auto value = interpolant(0.5); // 1.625
+```
+
+The Newton and Knuth-Eve evaluators share a fold whose factors and addends vary
+by stage. The same coefficient lifting and FMA support ordinary values, complex
+arguments, polynomial composition, and truncated Taylor series. Newton forms
+work with `automatic`, `prepare`, and batches; their `error_bound` covers
+evaluation of the stored form, excluding interpolation and sample-data errors.
+
 `polygnition/prepared.hpp` prepares an evaluator for repeated use. It performs
 preprocessing once and can select a strategy for an intended argument shape:
 

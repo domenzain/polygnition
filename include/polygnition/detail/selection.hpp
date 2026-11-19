@@ -228,6 +228,8 @@ template <strategy_category Strategy, int Stride>
     return compensated;
   } else if constexpr (Strategy == strategy_category::knuth_eve) {
     return knuth_eve;
+  } else if constexpr (Strategy == strategy_category::newton) {
+    return newton;
   } else if constexpr (Strategy == strategy_category::dorn) {
     return dorn<Stride>;
   } else {
