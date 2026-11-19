@@ -13,6 +13,9 @@ namespace ut = boost::ut;
 template <typename P, typename S>
 concept scalar_divisible = requires(P p, S s) { p / s; };
 
+template <typename U, typename F>
+concept polynomial_divisible = requires(U u, F f) { poly::divide(u, f); };
+
 template <typename P>
 concept polynomial_negatable = requires(P p) { -p; };
 
@@ -533,4 +536,69 @@ int main() {
     static_assert(static_q == poly::literal<2.0, -1.0, 4.0>());
   };
 
+  ut::test("polynomial_division") = [] {
+    auto const u = poly::polynomial_t{2.0, 5.0, 3.0, 4.0};
+    auto const f = poly::polynomial_t{1.0, 2.0, 1.0};
+    auto const [q, r] = poly::divide(u, f);
+
+    static_assert(poly::field_coefficient<double>);
+    static_assert(!poly::field_coefficient<int>);
+    static_assert(!polynomial_divisible<poly::polynomial_t<int, 1>,
+                                        poly::polynomial_t<int, 0>>);
+    ut::expect(q == poly::polynomial_t{2.0, 1.0});
+    ut::expect(r == poly::polynomial_t{-1.0, 3.0});
+    ut::expect(poly::same_polynomial((q * f) + r, u));
+    ut::expect(poly::effective_degree(r) < poly::effective_degree(f));
+  };
+
+  ut::test("polynomial_division_by_constant") = [] {
+    auto constexpr u = poly::polynomial_t{2.0, 5.0, 3.0, 4.0};
+    auto constexpr f = poly::polynomial_t{2.0};
+    auto constexpr division = poly::divide(u, f);
+    auto constexpr expected = std::pair{poly::polynomial_t{1.0, 2.5, 1.5, 2.0},
+                                        poly::polynomial_t{0.0}};
+    auto constexpr static_division =
+        poly::divide(poly::literal<2.0, 5.0, 3.0, 4.0>(),
+                     poly::literal<2.0>());
+
+    static_assert(division == expected);
+    static_assert(std::is_same_v<
+                  decltype(static_division.first),
+                  decltype(poly::literal<1.0, 2.5, 1.5, 2.0>())>);
+    static_assert(static_division.first ==
+                  poly::literal<1.0, 2.5, 1.5, 2.0>());
+    static_assert(static_division.second == poly::literal<0.0>());
+  };
+
+  ut::test("polynomial_division_by_larger_degree") = [] {
+    auto const u = poly::polynomial_t{2.0, 3.0};
+    auto const f = poly::polynomial_t{1.0, -1.0, 4.0};
+    auto const [q, r] = poly::divide(u, f);
+
+    ut::expect(q == poly::polynomial_t{0.0});
+    ut::expect(r == u);
+    ut::expect(poly::same_polynomial((q * f) + r, u));
+  };
+
+  ut::test("polynomial_division_rejects_zero_leading_divisor") = [] {
+    auto const u = poly::polynomial_t{2.0, 5.0, 3.0, 4.0};
+    auto const zero_constant = poly::polynomial_t{0.0};
+    auto const leading_zero = poly::polynomial_t{0.0, 1.0, -1.0};
+    auto zero_constant_threw = false;
+    auto leading_zero_threw = false;
+
+    try {
+      (void)poly::divide(u, zero_constant);
+    } catch (std::invalid_argument const &) {
+      zero_constant_threw = true;
+    }
+    try {
+      (void)poly::divide(u, leading_zero);
+    } catch (std::invalid_argument const &) {
+      leading_zero_threw = true;
+    }
+
+    ut::expect(zero_constant_threw);
+    ut::expect(leading_zero_threw);
+  };
 }

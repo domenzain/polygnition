@@ -426,6 +426,82 @@ template <typename P>
   return constexpr_lifted<kernel>(p);
 }
 
+template <typename Numerator, typename Divisor>
+using polynomial_division_coefficient_t = decltype(divide_coeff(
+    std::declval<graded_operand_coefficient_t<Numerator> const &>(),
+    std::declval<graded_operand_coefficient_t<Divisor> const &>()));
+
+template <typename Numerator, typename Divisor>
+  requires extended_polynomial_operand<Numerator> &&
+           extended_polynomial_operand<Divisor> &&
+           field_coefficient<graded_operand_coefficient_t<Numerator>> &&
+           field_coefficient<graded_operand_coefficient_t<Divisor>> &&
+           requires {
+             typename polynomial_division_coefficient_t<Numerator, Divisor>;
+           } &&
+           std::semiregular<
+               polynomial_division_coefficient_t<Numerator, Divisor>> &&
+           requires(polynomial_division_coefficient_t<Numerator, Divisor> lhs,
+                    polynomial_division_coefficient_t<Numerator, Divisor> rhs) {
+             {
+               lhs == polynomial_division_coefficient_t<Numerator, Divisor>{}
+             } -> std::convertible_to<bool>;
+             {
+               lhs - rhs
+             } -> std::convertible_to<
+                 polynomial_division_coefficient_t<Numerator, Divisor>>;
+             {
+               lhs * rhs
+             } -> std::convertible_to<
+                 polynomial_division_coefficient_t<Numerator, Divisor>>;
+             {
+               divide_coeff(lhs, rhs)
+             } -> std::convertible_to<
+                 polynomial_division_coefficient_t<Numerator, Divisor>>;
+           }
+[[nodiscard]] constexpr auto divide_runtime_polynomials(Numerator const &u,
+                                                        Divisor const &f) {
+  using R = polynomial_division_coefficient_t<Numerator, Divisor>;
+  auto const leading =
+      graded_coefficient_as<R>(f, graded_operand_degree<Divisor>());
+  if (leading == R{}) {
+    throw std::invalid_argument{"polygnition polynomial division requires a "
+                                "non-zero leading divisor coefficient"};
+  }
+  constexpr int N = graded_operand_degree<Numerator>();
+  constexpr int M = graded_operand_degree<Divisor>();
+  polynomial_t<R, N> scratch{};
+  std::ranges::transform(u, scratch.begin(), [](auto const &coefficient) {
+    return lift_coefficient<R>(coefficient);
+  });
+
+  if constexpr (N < M) {
+    return std::pair{polynomial_t<R, 0>{R{}}, scratch};
+  } else {
+    constexpr int quotient_degree = N - M;
+    for (std::size_t k = 0; k <= quotient_degree; ++k) {
+      // TAOCP vol. 2, §4.6.1, Algorithm D (p. 421), step D2.
+      auto const quotient_coeff = divide_coeff(scratch[k], leading);
+      scratch[k] = quotient_coeff;
+      for (std::size_t i = 1; i <= M; ++i) {
+        auto &slot = scratch[k + i];
+        slot = slot - (quotient_coeff * lift_coefficient<R>(f[i]));
+      }
+    }
+
+    polynomial_t<R, (M > 0 ? M - 1 : 0)> remainder{};
+    if constexpr (M > 0) {
+      std::ranges::copy_n(scratch.begin() + (quotient_degree + 1), M,
+                          remainder.begin());
+    }
+
+    polynomial_t<R, quotient_degree> quotient{};
+    std::ranges::copy_n(scratch.begin(), quotient_degree + 1,
+                        quotient.begin());
+    return std::pair{quotient, remainder};
+  }
+}
+
 } // namespace detail
 
 template <typename P>
@@ -483,6 +559,20 @@ template <typename P>
   requires requires(P const &p) { detail::derivative_polynomial_like(p); }
 [[nodiscard]] constexpr auto differentiate(P const &p) {
   return detail::derivative_polynomial_like(p);
+}
+
+// Long division over a field-like coefficient domain. The divisor must have
+// actual degree M, so its stored leading coefficient is checked before division.
+template <typename Numerator, typename Divisor>
+  requires requires(Numerator const &u, Divisor const &f) {
+    detail::divide_runtime_polynomials(u, f);
+  }
+[[nodiscard]] constexpr auto divide(Numerator const &u, Divisor const &f) {
+  constexpr auto kernel = []<typename U, typename F>(U const &numerator,
+                                                     F const &divisor) {
+    return detail::divide_runtime_polynomials(numerator, divisor);
+  };
+  return detail::constexpr_lifted<kernel>(u, f);
 }
 
 static_assert(::polygnition::closed_ring<polynomial_t<double, 0>>);

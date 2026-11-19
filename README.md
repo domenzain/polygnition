@@ -115,12 +115,30 @@ struct response_t {
 | --- | --- |
 | `poly::horner` | Small degrees, integral rings, custom rings, and the boring reliable baseline. |
 
+## Algebra helpers
+
+`polygnition/arithmetic.hpp` provides dense polynomial arithmetic while keeping
+the static storage degree visible in the type. The arithmetic operators share
+one coefficient-kernel/materialization path for `static_poly` values, runtime
+arrays, and mixed operands; they preserve the computed storage degree until
+`poly::trim(p)` is requested for static compile-time coefficients. `operator==` is structural: the
+static degree and every stored coefficient are part of the representation and
+comparison. Use `poly::same_polynomial(a, b)` when extra stored leading zeros
+should be ignored.
+
 Dense polynomials store `[cₙ, …, c₀]`; indexing/ranges use storage order, while
 `coeff<D>()` and `coeff(int)` use degree order. `poly::effective_degree(p)`
 returns the mathematical degree and reports `-1` for the zero polynomial.
 `poly::differentiate(p)` returns the formal derivative. `poly::trim(p)` removes
 stored leading zeroes from `static_poly` values; runtime polynomials keep their
 stored extent.
+
+`poly::divide(u, f)` performs quotient/remainder long division over
+`poly::field_coefficient` domains: coefficient types where approximate-field
+division is semantically accepted (floating-point scalars by default). A `polynomial_t<T, M>` divisor must actually
+have degree `M`; `divide` throws `std::invalid_argument` if the stored leading
+coefficient is zero.
+
 
 A coefficient-bearing polynomial subject is a sized random-access range of
 exactly `degree + 1` coefficients. `p[i]` and iteration follow the dense

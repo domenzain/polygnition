@@ -281,6 +281,16 @@ template <typename T>
 inline constexpr bool dense_polynomial_value_v =
     dense_polynomial_value<std::remove_cvref_t<T>>::value;
 
+template <typename T> struct pair_of_dense_polynomial_values : std::false_type {};
+template <typename First, typename Second>
+struct pair_of_dense_polynomial_values<std::pair<First, Second>>
+    : std::bool_constant<dense_polynomial_value_v<First> &&
+                         dense_polynomial_value_v<Second>> {};
+
+template <typename T>
+inline constexpr bool pair_of_dense_polynomial_values_v =
+    pair_of_dense_polynomial_values<std::remove_cvref_t<T>>::value;
+
 // Route dense-polynomial algebra kernels through this to propagate static_poly.
 template <auto Kernel, typename... Ops>
 [[nodiscard]] constexpr auto constexpr_lifted(Ops const &...ops) {
@@ -289,6 +299,9 @@ template <auto Kernel, typename... Ops>
     using result_type = std::remove_cvref_t<decltype(result)>;
     if constexpr (dense_polynomial_value_v<result_type>) {
       return static_poly<result>{};
+    } else if constexpr (pair_of_dense_polynomial_values_v<result_type>) {
+      return std::pair{static_poly<result.first>{},
+                       static_poly<result.second>{}};
     } else {
       return result;
     }
