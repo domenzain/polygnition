@@ -243,7 +243,6 @@ See [the trajectory example](examples/composition_showcase.cpp) and
 | `poly::estrin` | Explicit shorter dependency trees by recursively evaluating coefficient pairs in powers of `x²`. |
 | `poly::dorn<K>` | Medium and high-degree floating-point polynomials where extra independent multiply chains expose instruction-level parallelism. |
 | `poly::knuth` | Real-coefficient polynomials evaluated at `std::complex<T>` points. |
-| `poly::knuth_unit_circle` | Real coefficients at an argument the caller knows has unit modulus. |
 | `poly::motzkin` | Degree-4 floating-point polynomials with a non-zero leading coefficient, especially static quartics whose constexpr cancellation estimate is safe or runtime quartics preprocessed once with `poly::preprocess_motzkin`. |
 | `poly::compensated` | Error-free-transform Horner for users who want a high-accuracy explicit path while staying constexpr-friendly in C++23. |
 | `poly::multivariate_horner` | Polynomials whose coefficients are themselves callable polynomials. |
@@ -306,6 +305,11 @@ Taylor arguments use the existing degree and truncation rules.
 
 `polygnition/geometric_sum.hpp` provides `geometric_sum<Terms>(x)` through
 binary power/sum composition, avoiding division and cancellation near one.
+For real coefficients at known unit-circle arguments, the explicit
+`knuth_unit_circle` strategy shares Knuth's recurrence while substituting the
+known norm. That domain promise is the caller's responsibility. See the
+[TAOCP audit](docs/taocp.md) for the fragments, numerical contracts, and measured
+decisions behind these specializations.
 
 `polygnition/prepared.hpp` prepares an evaluator for repeated use. It performs
 preprocessing once and can select a strategy for an intended argument shape:
@@ -423,7 +427,9 @@ should be ignored.
 `divide_monic(u, f)` divides by a polynomial whose stored leading coefficient is
 one. It shares the reduction loop with `divide`, but needs no coefficient
 division, so integer, modular, and truncated-series coefficient rings work too.
-Ordinary `divide` retains its field requirement.
+Ordinary `divide` retains its field requirement. See the
+[TAOCP strategy audit](docs/taocp.md) for the source conditions, reusable
+arithmetic fragments, and experimental decisions.
 
 Batch evaluation accepts either raw `std::span` buffers or descriptor objects:
 `poly::batch_input(xs)`, `poly::batch_output(out)`,
