@@ -316,6 +316,76 @@ template <typename P, typename Var>
   return std::nullopt;
 }
 
+template <typename X, int LaneCount> struct batch_argument {};
+
+template <typename X, int LaneCount>
+  requires(LaneCount == 1)
+struct batch_argument<X, LaneCount> {
+  using type = std::remove_cvref_t<X>;
+};
+
+template <typename X, int LaneCount>
+  requires(LaneCount > 1 && lane_composable<X, static_cast<std::size_t>(LaneCount)>)
+struct batch_argument<X, LaneCount> {
+  using shape = value_shape_t<X>;
+  using type = compose_value_shape_t<shape::complex, typename shape::scalar_type,
+                                     static_cast<std::size_t>(LaneCount)>;
+};
+
+template <typename X, int LaneCount>
+using batch_argument_t = typename batch_argument<X, LaneCount>::type;
+
+template <typename X, int LaneCount>
+concept batch_argument_available = requires {
+  typename batch_argument<std::remove_cvref_t<X>, LaneCount>::type;
+};
+
+template <typename X> [[nodiscard]] consteval auto native_batch_lane_count() {
+  using raw_type = std::remove_cvref_t<X>;
+  if constexpr (split_complex_like<raw_type>) {
+    return native_batch_lane_count<typename raw_type::value_type>();
+  } else if constexpr (simd_like<raw_type>) {
+    return static_cast<int>(raw_type::size());
+  } else if constexpr (numeric<raw_type>) {
+    if constexpr (polygnition::detail::use_native_lane_storage_v<raw_type, 16>) {
+      return 16;
+    } else if constexpr (polygnition::detail::use_native_lane_storage_v<raw_type, 8>) {
+      return 8;
+    } else if constexpr (polygnition::detail::use_native_lane_storage_v<raw_type, 4>) {
+      return 4;
+    } else if constexpr (polygnition::detail::use_native_lane_storage_v<raw_type, 2>) {
+      return 2;
+    } else {
+      return 1;
+    }
+  } else {
+    return 1;
+  }
+}
+
+template <typename X>
+[[nodiscard]] consteval auto clamp_batch_lane_count(int requested) -> int {
+  auto const native = native_batch_lane_count<X>();
+  auto const positive_request = requested > 0 ? requested : 1;
+  return positive_request < native ? positive_request : native;
+}
+
+template <typename X> [[nodiscard]] consteval auto default_batch_lane_count() {
+  using raw_type = std::remove_cvref_t<X>;
+  auto const requested = [] {
+    if constexpr (split_complex_like<raw_type>) {
+      return default_batch_lane_count<typename raw_type::value_type>();
+    } else if constexpr (std::same_as<raw_type, float>) {
+      return 8;
+    } else if constexpr (std::same_as<raw_type, double>) {
+      return 4;
+    } else {
+      return 1;
+    }
+  }();
+  return clamp_batch_lane_count<raw_type>(requested);
+}
+
 template <tuning_row... Rows> struct tuning_table {
 private:
   static constexpr std::array<tuning_row, sizeof...(Rows)> rows{Rows...};

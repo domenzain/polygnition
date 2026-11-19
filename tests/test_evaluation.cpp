@@ -18,7 +18,7 @@ namespace ut = boost::ut;
 namespace polygnition::test {
 struct sentinel_algorithm {};
 struct scalar_only_algorithm {};
-// This callable returns a scalar for any point argument.
+// This callable accepts any argument. A packed call still returns one scalar.
 struct constant_strategy {
   template <typename P, typename X>
   friend constexpr auto tag_invoke(poly::evaluate_t, constant_strategy,
@@ -31,6 +31,57 @@ struct constant_strategy {
 };
 struct counting_prepare_algorithm {};
 inline int prepare_count = 0;
+
+template <typename Pack> struct opaque_pack {
+  Pack value;
+  constexpr void store(double *out) const { value.store(out); }
+};
+
+template <typename Pack> struct output_pack {
+  Pack value;
+  [[nodiscard]] static constexpr auto size() { return Pack::size(); }
+  constexpr auto operator[](std::size_t i) const { return value[i]; }
+  constexpr void store(double *out) const { value.store(out); }
+};
+
+template <typename Pack> struct runtime_pack : opaque_pack<Pack> {
+  auto size() const { return Pack::size(); }
+};
+
+enum class output_kind { sized, opaque, runtime, narrow };
+template <output_kind Kind = output_kind::sized> struct output_pack_strategy {
+  std::size_t *packed_calls;
+
+  template <typename P, typename X>
+  friend constexpr auto tag_invoke(poly::evaluate_t, output_pack_strategy self,
+                                   P const &p, X const &x) {
+    auto const value = poly::evaluate(poly::horner, p, x);
+    if constexpr (polygnition::simd_like<X>) {
+      ++*self.packed_calls;
+      if constexpr (Kind == output_kind::opaque)
+        return opaque_pack{value};
+      else if constexpr (Kind == output_kind::runtime)
+        return runtime_pack<std::remove_cvref_t<decltype(value)>>{{value}};
+      else if constexpr (Kind == output_kind::narrow) {
+        polygnition::lanes<double, 2> result{};
+        result[0] = value[0];
+        result[1] = value[1];
+        return result;
+      } else {
+        return output_pack{value};
+      }
+    } else if constexpr (polygnition::split_complex_like<X>) {
+      if constexpr (polygnition::simd_like<typename X::value_type>) {
+        ++*self.packed_calls;
+        return polygnition::split_complex{output_pack{value.real}, output_pack{value.imag}};
+      } else {
+        return value;
+      }
+    } else {
+      return value;
+    }
+  }
+};
 
 struct profile_sensitive_coefficient {
   double fallback{};
@@ -761,6 +812,32 @@ int main() {
                          poly::batch_output(complex_outputs));
     ut::expect(std::ranges::all_of(complex_outputs,
                                    [](auto y) { return y == 2.; }));
+  };
+
+  ut::test("batch dispatch honors the extent of an output-only store") = [] {
+    constexpr auto width = poly::detail::default_batch_lane_count<double>();
+    std::array<double, 17> xs{}, ys{};
+    for (std::size_t i = 0; i < xs.size(); ++i)
+      xs[i] = static_cast<double>(i);
+    auto packs = std::size_t{};
+    auto const p = poly::literal<2.0, 1.0>();
+    using enum polygnition::test::output_kind;
+    auto check_extent = [&]<polygnition::test::output_kind Kind>() {
+      packs = 0;
+      ys.fill(-1.);
+      (void)poly::evaluate(polygnition::test::output_pack_strategy<Kind>{&packs},
+                           p, poly::batch_input(xs), poly::batch_output(ys));
+      auto const expected_packs = width > 1 && (Kind != narrow || width == 2)
+                                      ? xs.size() / width : 0;
+      ut::expect(packs == expected_packs);
+      for (std::size_t i = 0; i < xs.size(); ++i)
+        ut::expect(ys[i] == 2.0 * xs[i] + 1.0);
+    };
+    check_extent.template operator()<sized>();
+    check_extent.template operator()<opaque>();
+    check_extent.template operator()<runtime>();
+    check_extent.template operator()<narrow>();
+
   };
 
   ut::test("batch preserves every coefficient lane at every point") = [] {

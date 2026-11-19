@@ -56,6 +56,16 @@ def reject(pattern: str, text: str, message: str):
         raise AssertionError(message)
 
 
+def loop_bodies(body: str) -> str:
+    """Collect loops closed by a backward branch in the x86 assembly fixture."""
+    loops = []
+    for jump in re.finditer(r"^\s*j[a-z]+\s+([.\w$]+)\b", body, re.MULTILINE):
+        label = re.search(rf"^{re.escape(jump[1])}:", body[:jump.start()], re.MULTILINE)
+        if label:
+            loops.append(body[label.start():jump.end()])
+    return "\n".join(loops) or body
+
+
 def count(pattern: str, text: str) -> int:
     return len(re.findall(pattern, text, re.IGNORECASE))
 
@@ -77,6 +87,10 @@ def instruction_mnemonics(text: str) -> list[str]:
 
 
 def check_function_body_parser():
+    loop = loop_bodies(".L1:\n call hot_helper\n jne .L1\n ret\n call cold_handler\n")
+    require(r"\bcall hot_helper\b", loop, "a call in the loop must remain visible")
+    reject(r"\bcall cold_handler\b", loop, "exception cleanup follows the loop")
+
     for label in ["probe", "_probe"]:
         for end in [f".size {label}, .-{label}", "# -- End function",
                     "LFE1:", f"{label}.cold:\n call cold_handler\nLFE1:",
@@ -139,6 +153,12 @@ def check(args, build_dir: Path):
     estrin_degree20 = function_body(assembly, "polygnition_codegen_estrin_degree20")
     knuth_eve_degree5 = function_body(
         assembly, "polygnition_codegen_knuth_eve_degree5")
+    batch_knuth_eve_degree5 = function_body(
+        assembly, "polygnition_codegen_batch_knuth_eve_degree5")
+    batch_preprocessed_motzkin = function_body(
+        assembly, "polygnition_codegen_batch_preprocessed_motzkin")
+    batch_knuth_complex_aos_degree12 = function_body(
+        assembly, "polygnition_codegen_batch_knuth_complex_aos_degree12")
 
     reject(r"\b(v?divs[sd]|divs[sd]|call)\b", static_motzkin,
            "static Motzkin coefficients regressed to runtime preprocessing")
@@ -195,6 +215,20 @@ def check(args, build_dir: Path):
             "preprocessed Knuth-Eve evaluation did not lower to FMA chains")
     reject(r"\b(v?divs[sd]|divs[sd]|call|j[a-z]+)\b", knuth_eve_degree5,
            "preprocessed Knuth-Eve evaluation should be straight-line code without runtime preprocessing")
+    require(r"\bvfmadd\w*pd\b.*[xyz]mm", batch_knuth_eve_degree5,
+            "preprocessed Knuth-Eve batch evaluation should lower to packed FMA instructions")
+    reject(r"\bcall\b", loop_bodies(batch_knuth_eve_degree5),
+           "preprocessed Knuth-Eve batch evaluation should inline the vectorized loop body")
+    require(r"\bvfmadd\w*pd\b.*[xyz]mm", batch_preprocessed_motzkin,
+            "preprocessed Motzkin batch evaluation should lower to packed FMA instructions")
+    reject(r"\bcall\b", loop_bodies(batch_preprocessed_motzkin),
+           "preprocessed Motzkin batch evaluation should inline the vectorized loop body")
+    require(r"\bvfmadd\w*pd\b.*[yz]mm", batch_knuth_complex_aos_degree12,
+            "complex AoS Knuth batch scalar fallback should remain auto-vectorizable")
+    require(r"\bvmovupd\b.*[yz]mm", batch_knuth_complex_aos_degree12,
+            "complex AoS Knuth batch should use packed AoS loads/stores, not scalar moves only")
+    reject(r"\bcall\b", loop_bodies(batch_knuth_complex_aos_degree12),
+           "complex AoS Knuth batch evaluation should inline the auto-vectorized loop body")
 
 
 def main():

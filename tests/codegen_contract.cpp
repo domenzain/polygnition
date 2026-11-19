@@ -3,8 +3,10 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <cstddef>
 #include <polygnition/arithmetic.hpp>
 #include <polygnition/knuth_eve.hpp>
+#include <span>
 #include <utility>
 
 namespace poly = polygnition::polynomial;
@@ -141,11 +143,81 @@ polygnition_codegen_knuth_eve_degree5(double x) {
   return pre(x);
 }
 
+extern "C" [[gnu::noinline, gnu::used]] void
+polygnition_codegen_batch_knuth_eve_degree5(double const *xs, double *out,
+                                            std::size_t n) {
+  constexpr auto p = poly::literal<2.0, 3.0, 4.0, -7.0, -70.0, -29.0>();
+  constexpr auto pre = poly::preprocess_knuth_eve(p, std::array{5.0, -7.0});
+  (void)poly::evaluate(poly::knuth_eve, pre, std::span<double const>{xs, n},
+                       std::span<double>{out, n});
+}
+
+extern "C" [[gnu::noinline, gnu::used]] void
+polygnition_codegen_batch_preprocessed_motzkin(double const *xs, double *out,
+                                               std::size_t n) {
+  constexpr auto p = poly::literal<2.0, -5.0, 7.0, -11.0, 13.0>();
+  constexpr auto pre = poly::preprocess_motzkin(p);
+  (void)poly::evaluate(poly::motzkin, pre, std::span<double const>{xs, n},
+                       std::span<double>{out, n});
+}
+
+extern "C" [[gnu::noinline, gnu::used]] void
+polygnition_codegen_batch_knuth_complex_aos_degree12(
+    std::complex<double> const *xs, std::complex<double> *out,
+    std::size_t n) {
+  constexpr auto p = make_literal<12>();
+  (void)poly::evaluate(poly::knuth, p,
+                       std::span<std::complex<double> const>{xs, n},
+                       std::span<std::complex<double>>{out, n});
+}
+
 int main() {
   double const coeffs[5]{2.0, -5.0, 7.0, -11.0, 13.0};
   double const xs[6]{-1.25, -0.5, 0.0, 0.25, 0.875, 1.5};
+  double const batch_xs[17]{-1.25, -1.0, -0.75, -0.5, -0.25, 0.0,
+                            0.25,  0.5,  0.75,  1.0,  1.25, 1.5,
+                            1.75,  2.0,  2.25,  2.5,  2.75};
+  double motzkin_out[17]{};
+  double knuth_eve_out[17]{};
+  double split_real[17]{};
+  double split_imag[17]{};
+  std::complex<double> complex_aos[17]{};
+  std::complex<double> complex_aos_out[17]{};
   double complex_coeff_out[2]{};
   polygnition_codegen_complex_coeff_real_horner(0.875, complex_coeff_out);
+  polygnition_codegen_batch_preprocessed_motzkin(batch_xs, motzkin_out, 17);
+  polygnition_codegen_batch_knuth_eve_degree5(batch_xs, knuth_eve_out, 17);
+  for (auto i = std::size_t{}; i < 17; ++i) {
+    split_real[i] = std::cos(batch_xs[i]);
+    split_imag[i] = -std::sin(batch_xs[i]);
+    complex_aos[i] = {split_real[i], split_imag[i]};
+  }
+  polygnition_codegen_batch_knuth_complex_aos_degree12(
+      complex_aos, complex_aos_out, 17);
+  for (auto i = std::size_t{}; i < 17; ++i) {
+    auto const motzkin_expected = poly::evaluate(
+        poly::motzkin, poly::preprocess_motzkin(
+                           poly::literal<2.0, -5.0, 7.0, -11.0, 13.0>()),
+        batch_xs[i]);
+    if (!close_relative(motzkin_out[i], motzkin_expected, 1e-12)) {
+      return 11;
+    }
+    auto const knuth_eve_expected = poly::evaluate(
+        poly::horner, poly::literal<2.0, 3.0, 4.0, -7.0, -70.0, -29.0>(),
+        batch_xs[i]);
+    if (!close_relative(knuth_eve_out[i], knuth_eve_expected, 1e-12)) {
+      return 16;
+    }
+    auto const split_expected = poly::evaluate(
+        poly::knuth, make_literal<12>(),
+        std::complex<double>{split_real[i], split_imag[i]});
+    if (!close_relative(complex_aos_out[i].real(), split_expected.real(),
+                        1e-12) ||
+        !close_relative(complex_aos_out[i].imag(), split_expected.imag(),
+                        1e-12)) {
+      return 18;
+    }
+  }
   auto const complex_coeff_expected = poly::evaluate(
       poly::horner,
       poly::polynomial_t<std::complex<double>, 6>{

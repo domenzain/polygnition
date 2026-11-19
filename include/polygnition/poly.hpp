@@ -7,9 +7,12 @@
 #include <complex>
 #include <concepts>
 #include <cstddef>
+#include <functional>
 #include <initializer_list>
 #include <limits>
 #include <ranges>
+#include <span>
+#include <stdexcept>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -2216,18 +2219,47 @@ using scheme_compute_t =
     typename evaluation_scheme<std::remove_cvref_t<Algorithm>>::template
         compute_type<std::remove_cvref_t<Rep>, std::remove_cvref_t<Var>>;
 
-enum class scheme_evaluation_path { checked };
-template <scheme_evaluation_path, typename Algorithm, typename Compute, typename Rep, typename Var>
+enum class scheme_evaluation_path : unsigned { checked, unchecked, batch };
+
+template <scheme_evaluation_path Path, typename Algorithm, typename Compute,
+          typename Rep, typename Var>
 [[nodiscard]] consteval auto scheme_path_evaluable() -> bool {
-  return requires(Rep &&rep, Var const &var) {
-    evaluation_scheme<Algorithm>::template eval<Compute>(std::forward<Rep>(rep), var);
-  };
-}
-template <scheme_evaluation_path, typename Algorithm, typename Compute, typename Rep, typename Var>
-[[nodiscard]] constexpr decltype(auto) evaluate_scheme_path(Rep &&rep, Var const &var) {
-  return evaluation_scheme<Algorithm>::template eval<Compute>(std::forward<Rep>(rep), var);
+  using scheme = evaluation_scheme<std::remove_cvref_t<Algorithm>>;
+  if constexpr (Path == scheme_evaluation_path::checked) {
+    return requires(Rep &&rep, Var const &var) {
+      scheme::template eval<Compute>(std::forward<Rep>(rep), var);
+    };
+  } else if constexpr (Path == scheme_evaluation_path::unchecked) {
+    return requires(Rep &&rep, Var const &var) {
+      scheme::template eval_unchecked<Compute>(std::forward<Rep>(rep), var);
+    };
+  } else {
+    static_assert(Path == scheme_evaluation_path::batch);
+    return requires(Rep &&rep, Var const &var) {
+      scheme::template eval_batch<Compute>(std::forward<Rep>(rep), var);
+    };
+  }
 }
 
+template <scheme_evaluation_path Path, typename Algorithm, typename Compute,
+          typename Rep, typename Var>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+evaluate_scheme_path(Rep &&rep, Var const &var) {
+  using scheme = evaluation_scheme<std::remove_cvref_t<Algorithm>>;
+  if constexpr (Path == scheme_evaluation_path::checked) {
+    return scheme::template eval<Compute>(std::forward<Rep>(rep), var);
+  } else if constexpr (Path == scheme_evaluation_path::unchecked) {
+    return scheme::template eval_unchecked<Compute>(std::forward<Rep>(rep),
+                                                    var);
+  } else {
+    static_assert(Path == scheme_evaluation_path::batch);
+    return scheme::template eval_batch<Compute>(std::forward<Rep>(rep), var);
+  }
+}
+
+// The path is a compile-time choice: scalar calls retain their checked
+// evaluator, while batch callers can select a preflight-proven recurrence or
+// an inline checked fallback without duplicating the constexpr lifting logic.
 template <scheme_evaluation_path Path, typename Algorithm, typename Rep,
           typename Var>
   requires has_evaluation_scheme<Algorithm> &&
@@ -2377,6 +2409,46 @@ struct knuth_evaluation_scheme : evaluation_scheme_base<Algorithm> {
   }
 
   template <typename Compute, typename P, typename Var>
+    requires(!UnitNorm) && coefficient_polynomial_subject<P> &&
+            (polynomial_subject_traits_t<P>::degree >= 2) &&
+            complex_lattice_value<std::remove_cvref_t<Var>>
+  [[nodiscard]] static constexpr auto argument_in_range(P const &, Var const &z)
+      -> bool {
+    using component_t = typename Compute::value_type;
+    return knuth_components_in_range(
+        lift_coefficient<component_t>(value_real_part(z)),
+        lift_coefficient<component_t>(value_imag_part(z)));
+  }
+
+  template <typename Compute, typename P, typename Var>
+    requires coefficient_polynomial_subject<P> &&
+             arithmetic<polynomial_coefficient_t<P>> &&
+             complex_lattice_value<std::remove_cvref_t<Compute>> &&
+             complex_lattice_value<std::remove_cvref_t<Var>>
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE static constexpr auto
+  eval_unchecked(P const &p, Var const &z) {
+    using component_t = typename Compute::value_type;
+    auto const y = knuth_split_components_unchecked<P, component_t, UnitNorm>(
+        p, lift_coefficient<component_t>(value_real_part(z)),
+        lift_coefficient<component_t>(value_imag_part(z)));
+    return Compute{y.real, y.imag};
+  }
+
+  template <typename Compute, typename P, typename Var>
+    requires coefficient_polynomial_subject<P> &&
+             arithmetic<polynomial_coefficient_t<P>> &&
+             complex_lattice_value<std::remove_cvref_t<Compute>> &&
+             complex_lattice_value<std::remove_cvref_t<Var>>
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE static constexpr auto
+  eval_batch(P const &p, Var const &z) {
+    using component_t = typename Compute::value_type;
+    auto const y = knuth_split_components<P, component_t, UnitNorm, false>(
+        p, lift_coefficient<component_t>(value_real_part(z)),
+        lift_coefficient<component_t>(value_imag_part(z)));
+    return Compute{y.real, y.imag};
+  }
+
+  template <typename Compute, typename P, typename Var>
     requires coefficient_polynomial_subject<P> &&
              arithmetic<polynomial_coefficient_t<P>> &&
              complex_lattice_value<std::remove_cvref_t<Compute>> &&
@@ -2400,6 +2472,23 @@ struct evaluation_scheme_impl<algorithm::knuth_t>
 template <>
 struct evaluation_scheme_impl<algorithm::knuth_unit_circle_t>
     : knuth_evaluation_scheme<algorithm::knuth_unit_circle_t, true> {};
+
+template <typename Algorithm, typename P, typename Var>
+  requires has_evaluation_scheme<Algorithm> &&
+           requires { typename scheme_compute_t<Algorithm, P, Var>; } &&
+           requires(P const &p, Var const &var) {
+             {
+               evaluation_scheme<std::remove_cvref_t<Algorithm>>::
+                   template argument_in_range<
+                       scheme_compute_t<Algorithm, P, Var>>(p, var)
+             } -> std::convertible_to<bool>;
+           }
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+scheme_argument_in_range(Algorithm, P const &p, Var const &var) -> bool {
+  using compute_t = scheme_compute_t<Algorithm, P, Var>;
+  return evaluation_scheme<std::remove_cvref_t<Algorithm>>::
+      template argument_in_range<compute_t>(p, var);
+}
 
 template <typename Algorithm>
 concept complex_radius_trace_scheme = std::same_as<

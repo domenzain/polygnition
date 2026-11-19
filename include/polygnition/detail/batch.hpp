@@ -36,6 +36,27 @@ template <typename A, typename B>
   return as == bs && sizeof(A) == sizeof(B) &&
          static_cast<void const *>(a) == static_cast<void const *>(b);
 }
+
+template <typename Transport>
+concept batch_transport = requires(Transport const &transport, std::size_t i) {
+  typename Transport::scalar_argument_type;
+  typename Transport::result_type;
+  transport.require_sizes();
+  { transport.size() } -> std::convertible_to<std::size_t>;
+  {
+    transport.result()
+  } -> std::convertible_to<typename Transport::result_type>;
+  transport.load_scalar(i);
+  transport.store_scalar(i, transport.load_scalar(i));
+};
+
+template <typename Evaluator, typename Transport>
+concept batch_mappable =
+    batch_transport<Transport> &&
+    requires {
+      requires Transport::template accepts<Evaluator>;
+    };
+
 template <typename X, typename R> struct contiguous_batch_storage {
   std::span<X const> xs;
   std::span<R> out;
@@ -68,6 +89,43 @@ template <typename X, typename R> struct contiguous_batch_storage {
     return batch_range_stable(xs.data(), xs.size(), out.data(), out.size());
   }
 
+  template <typename Lane>
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+  load_lane(std::size_t i) const {
+    if constexpr (split_complex_like<Lane>) {
+      return polygnition::detail::load_split_complex_aos<
+          typename Lane::value_type>(xs.data() + i);
+    } else if constexpr (requires { Lane::load(xs.data() + i); }) {
+      return Lane::load(xs.data() + i);
+    } else {
+      return static_cast<Lane>(xs[i]);
+    }
+  }
+
+  template <typename Value>
+    requires requires(Value const &v, R *dst) { v.store(dst); } ||
+             requires(Value const &v, R *dst) {
+               polygnition::detail::store_split_complex_aos(v, dst);
+             }
+  POLYGNITION_DETAIL_ALWAYS_INLINE constexpr void
+  store_lane(std::size_t i, Value const &value) const {
+    if constexpr (split_complex_like<Value>)
+      polygnition::detail::store_split_complex_aos(value, out.data() + i);
+    else
+      value.store(out.data() + i);
+  }
+
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+  load_scalar(std::size_t i) const -> X {
+    return xs[i];
+  }
+
+  template <typename Value>
+  POLYGNITION_DETAIL_ALWAYS_INLINE constexpr void
+  store_scalar(std::size_t i, Value const &value) const {
+    out[i] = static_cast<R>(value);
+  }
+
   template <typename Evaluator>
   [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
   map_scalars(Evaluator const &evaluator) const -> result_type {
@@ -79,6 +137,314 @@ template <typename X, typename R> struct contiguous_batch_storage {
     return out;
   }
 };
+
+template <typename Algorithm, typename E, bool Prepared>
+struct batch_evaluator {
+  [[no_unique_address]] Algorithm algorithm;
+  E const &e;
+
+  template <typename X>
+    requires(Prepared && has_evaluation_scheme<Algorithm> &&
+             requires(E const &prepared, X const &x) {
+               evaluate_prepared_via_scheme<scheme_evaluation_path::checked,
+                                            Algorithm>(prepared, x);
+             }) ||
+            ((!Prepared || !has_evaluation_scheme<Algorithm>) &&
+             requires(Algorithm chosen, E const &subject, X const &x) {
+               evaluate(chosen, subject, x);
+             })
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr decltype(auto)
+  operator()(X const &x) const {
+    if constexpr (Prepared && has_evaluation_scheme<Algorithm>) {
+      return evaluate_prepared_via_scheme<scheme_evaluation_path::checked,
+                                          Algorithm>(e, x);
+    } else {
+      return evaluate(algorithm, e, x);
+    }
+  }
+
+  template <typename X>
+    requires requires(Algorithm chosen, E const &subject, X const &x) {
+      {
+        scheme_argument_in_range(chosen, subject, x)
+      } -> std::convertible_to<bool>;
+    }
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+  batch_input_in_range(X const &x) const -> bool {
+    return scheme_argument_in_range(algorithm, e, x);
+  }
+
+  template <typename X>
+    requires(Prepared && has_evaluation_scheme<Algorithm> &&
+             requires(E const &prepared, X const &x) {
+               evaluate_prepared_via_scheme<
+                   scheme_evaluation_path::unchecked, Algorithm>(prepared, x);
+             }) ||
+            (!Prepared &&
+             requires(Algorithm chosen, E const &subject, X const &x) {
+               evaluate_via_scheme<scheme_evaluation_path::unchecked>(
+                   chosen, subject, x);
+             })
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr decltype(auto)
+  unchecked(X const &x) const {
+    if constexpr (Prepared) {
+      return evaluate_prepared_via_scheme<scheme_evaluation_path::unchecked,
+                                          Algorithm>(e, x);
+    } else {
+      return evaluate_via_scheme<scheme_evaluation_path::unchecked>(
+          algorithm, e, x);
+    }
+  }
+
+  template <typename X>
+    requires(Prepared && has_evaluation_scheme<Algorithm> &&
+             requires(E const &prepared, X const &x) {
+               evaluate_prepared_via_scheme<scheme_evaluation_path::batch,
+                                            Algorithm>(prepared, x);
+             }) ||
+            (!Prepared &&
+             requires(Algorithm chosen, E const &subject, X const &x) {
+               evaluate_via_scheme<scheme_evaluation_path::batch>(chosen,
+                                                                  subject, x);
+             })
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr decltype(auto)
+  batch_safe(X const &x) const {
+    if constexpr (Prepared) {
+      return evaluate_prepared_via_scheme<scheme_evaluation_path::batch,
+                                          Algorithm>(e, x);
+    } else {
+      return evaluate_via_scheme<scheme_evaluation_path::batch>(algorithm, e,
+                                                                x);
+    }
+  }
+};
+
+template <typename Algorithm, typename E>
+using subject_evaluator = batch_evaluator<Algorithm, E, false>;
+
+template <typename Algorithm, typename Rep>
+using prepared_evaluator = batch_evaluator<Algorithm, Rep, true>;
+
+template <typename Evaluator, scheme_evaluation_path Path>
+struct batch_path_evaluator {
+  [[no_unique_address]] Evaluator evaluator;
+
+  template <typename X>
+    requires(Path == scheme_evaluation_path::unchecked &&
+             requires(Evaluator const &chosen, X const &x) {
+               chosen.unchecked(x);
+             }) ||
+            (Path == scheme_evaluation_path::batch &&
+             requires(Evaluator const &chosen, X const &x) {
+               chosen.batch_safe(x);
+             })
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr decltype(auto)
+  operator()(X const &x) const {
+    if constexpr (Path == scheme_evaluation_path::unchecked) {
+      return evaluator.unchecked(x);
+    } else {
+      return evaluator.batch_safe(x);
+    }
+  }
+};
+
+template <typename Evaluator, batch_transport Transport, std::size_t LaneCount>
+struct transported_batch_io {
+  [[no_unique_address]] Evaluator evaluator;
+  Transport transport;
+
+  POLYGNITION_DETAIL_ALWAYS_INLINE constexpr void lane(std::size_t i) const {
+    using lane_t = batch_argument_t<typename Transport::scalar_argument_type,
+                                    static_cast<int>(LaneCount)>;
+    auto const x = transport.template load_lane<lane_t>(i);
+    auto const y = evaluator(x);
+    transport.store_lane(i, y);
+  }
+
+  POLYGNITION_DETAIL_ALWAYS_INLINE constexpr void scalar(std::size_t i) const {
+    auto const y = evaluator(transport.load_scalar(i));
+    transport.store_scalar(i, y);
+  }
+};
+
+template <typename Evaluator, batch_transport Transport>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+evaluate_transport_scalars(Evaluator const &evaluator,
+                           Transport const &transport) ->
+    typename Transport::result_type {
+  if constexpr (requires { transport.map_scalars(evaluator); }) {
+    return transport.map_scalars(evaluator);
+  } else {
+    for (auto i = std::size_t{}; i < transport.size(); ++i) {
+      auto const y = evaluator(transport.load_scalar(i));
+      transport.store_scalar(i, y);
+    }
+    return transport.result();
+  }
+}
+
+template <std::size_t LaneCount, typename Batch>
+POLYGNITION_DETAIL_ALWAYS_INLINE constexpr void
+evaluate_batch_blocks(std::size_t size, Batch const &batch) {
+  auto i = std::size_t{};
+  for (; i + LaneCount <= size; i += LaneCount)
+    batch.lane(i);
+  for (; i < size; ++i)
+    batch.scalar(i);
+}
+
+template <typename Evaluator, typename Transport>
+concept batch_domain_guarded =
+    batch_transport<Transport> &&
+    requires(Evaluator const &evaluator, Transport const &transport) {
+      {
+        evaluator.batch_input_in_range(transport.load_scalar(std::size_t{}))
+      } -> std::convertible_to<bool>;
+      evaluator.unchecked(transport.load_scalar(std::size_t{}));
+    };
+
+template <typename Evaluator, batch_transport Transport>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+all_batch_inputs_in_range(Evaluator const &evaluator,
+                          Transport const &transport) -> bool {
+  for (auto i = std::size_t{}; i < transport.size(); ++i) {
+    if (!evaluator.batch_input_in_range(transport.load_scalar(i)))
+      return false;
+  }
+  return true;
+}
+
+// An output-only store without a compile-time extent must write one result
+// per input lane. Reject a known mismatch before entering the packed loop.
+template <typename Value>
+using batch_store_extent = std::integral_constant<
+    std::size_t, value_component_storage_t<Value>::size()>;
+
+template <typename Value, std::size_t Width>
+concept compatible_store_extent = !requires { typename batch_store_extent<Value>; } ||
+                                  batch_store_extent<Value>::value == Width;
+
+template <std::size_t LaneCount, typename Evaluator,
+          batch_transport Transport>
+  requires batch_mappable<Evaluator, Transport>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+map_batch_transport_impl(Evaluator evaluator, Transport transport) ->
+    typename Transport::result_type {
+  using argument = typename Transport::scalar_argument_type;
+  using scalar_result = decltype(evaluator(transport.load_scalar(0)));
+  using lane_t = batch_argument_t<argument, static_cast<int>(LaneCount)>;
+  // Input objects and per-point results can already carry independent lanes.
+  if constexpr (LaneCount <= 1 || lane_count_for<argument>() != 1 ||
+                lane_count_for<scalar_result>() != 1) {
+    return evaluate_transport_scalars(evaluator, transport);
+  } else if constexpr (requires(Transport const &io, Evaluator const &eval) {
+                         requires compatible_store_extent<decltype(eval(
+                             io.template load_lane<lane_t>(std::size_t{}))), LaneCount>;
+                         io.store_lane(std::size_t{}, eval(
+                             io.template load_lane<lane_t>(std::size_t{})));
+                       }) {
+    if (std::is_constant_evaluated()) {
+      return evaluate_transport_scalars(evaluator, transport);
+    }
+    auto const batch = transported_batch_io<Evaluator, Transport, LaneCount>{
+        evaluator, transport};
+    evaluate_batch_blocks<LaneCount>(transport.size(), batch);
+    return transport.result();
+  } else {
+    return evaluate_transport_scalars(evaluator, transport);
+  }
+}
+
+template <std::size_t LaneCount, typename Evaluator,
+          batch_transport Transport>
+  requires batch_mappable<Evaluator, Transport>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+map_batch_transport(Evaluator evaluator, Transport transport) ->
+    typename Transport::result_type {
+  transport.require_sizes();
+  if constexpr (requires(Transport const &io) {
+                  { io.batch_inputs_stable() } -> std::convertible_to<bool>;
+                }) {
+    // Constant evaluation follows the same storage precondition, but cannot
+    // order pointers into unrelated arrays to validate it.
+    if (!std::is_constant_evaluated() && !transport.batch_inputs_stable()) {
+      throw std::invalid_argument{
+          "polygnition batch ranges must be disjoint or exactly in place"};
+    }
+  }
+  if constexpr (batch_domain_guarded<Evaluator, Transport>) {
+    if constexpr (requires(Evaluator const &chosen,
+                           typename Transport::scalar_argument_type const &x) {
+                    chosen.batch_safe(x);
+                  }) {
+      if constexpr (requires(Transport const &io) {
+                      { io.batch_inputs_stable() } -> std::convertible_to<bool>;
+                    }) {
+        if (!std::is_constant_evaluated() && transport.batch_inputs_stable()) {
+          if (all_batch_inputs_in_range(evaluator, transport)) {
+            return map_batch_transport_impl<LaneCount>(
+                batch_path_evaluator<
+                    Evaluator, scheme_evaluation_path::unchecked>{
+                    std::move(evaluator)},
+                transport);
+          }
+        }
+      }
+      return map_batch_transport_impl<LaneCount>(
+          batch_path_evaluator<Evaluator, scheme_evaluation_path::batch>{
+              std::move(evaluator)},
+          transport);
+    } else {
+      if (!std::is_constant_evaluated()) {
+        if (all_batch_inputs_in_range(evaluator, transport)) {
+          return map_batch_transport_impl<LaneCount>(
+              batch_path_evaluator<
+                  Evaluator, scheme_evaluation_path::unchecked>{
+                  std::move(evaluator)},
+              transport);
+        }
+      }
+      return map_batch_transport_impl<LaneCount>(std::move(evaluator),
+                                                         transport);
+    }
+  } else {
+    return map_batch_transport_impl<LaneCount>(std::move(evaluator),
+                                                       transport);
+  }
+}
+
+template <typename Algorithm, typename E, batch_transport Transport,
+          std::size_t LaneCount>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+evaluate_batch_with_transport(Algorithm algorithm, E const &e,
+                              Transport transport) ->
+    typename Transport::result_type {
+  if constexpr (has_evaluation_scheme<Algorithm> &&
+                requires(Algorithm chosen, E const &subject) {
+                  scheme_prepare(chosen, subject);
+                }) {
+    decltype(auto) rep = scheme_prepare(algorithm, e);
+    return map_batch_transport<LaneCount>(
+        prepared_evaluator<Algorithm, std::remove_reference_t<decltype(rep)>>{
+            algorithm, rep},
+        transport);
+  } else {
+    return map_batch_transport<LaneCount>(
+        subject_evaluator<Algorithm, E>{algorithm, e}, transport);
+  }
+}
+
+template <typename Evaluator, batch_transport Transport>
+  requires batch_mappable<Evaluator, Transport>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+map_batch(Evaluator evaluator, Transport transport) ->
+    typename Transport::result_type {
+  constexpr auto lanes = static_cast<std::size_t>(
+      default_batch_lane_count<typename Transport::scalar_argument_type>());
+  return map_batch_transport<lanes>(
+      evaluator, transport);
+}
+
 } // namespace detail
 
 template <typename T> struct batch_input_t {
@@ -121,25 +487,18 @@ template <typename Range>
   return batch_output_t<value_type>{values};
 }
 
-template <typename Algorithm, typename P, typename X, typename R>
-  requires detail::executable_algorithm<Algorithm> && requires(Algorithm algorithm, P const &p, X const &x) {
-    { evaluate(algorithm, p, x) } -> std::convertible_to<R>;
-  }
-[[nodiscard]] constexpr auto tag_invoke(evaluate_t, Algorithm algorithm, P const &p,
-                                        std::span<X const> xs, std::span<R> out) {
-  detail::contiguous_batch_storage<X, R> storage{xs, out};
-  storage.require_sizes();
-  if (!std::is_constant_evaluated() && !storage.batch_inputs_stable())
-    throw std::invalid_argument{"polygnition batch ranges must be disjoint or exactly in place"};
-
-  if constexpr (detail::has_evaluation_scheme<Algorithm> && requires { detail::scheme_prepare(algorithm, p); }) {
-    decltype(auto) rep = detail::scheme_prepare(algorithm, p);
-    return storage.map_scalars([&](auto const &x) {
-      return detail::evaluate_prepared_via_scheme<detail::scheme_evaluation_path::checked, Algorithm>(rep, x);
-    });
-  } else {
-    return storage.map_scalars([&](auto const &x) { return evaluate(algorithm, p, x); });
-  }
+template <typename Algorithm, typename E, typename X, typename R>
+  requires detail::executable_algorithm<Algorithm> &&
+           requires(Algorithm algorithm, E const &e, X const &x) {
+             { evaluate(algorithm, e, x) } -> std::convertible_to<R>;
+           }
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+tag_invoke(evaluate_t, Algorithm algorithm, E const &e, std::span<X const> xs,
+           std::span<R> out) -> std::span<R> {
+  return detail::evaluate_batch_with_transport<
+      Algorithm, E, detail::contiguous_batch_storage<X, R>,
+      static_cast<std::size_t>(detail::default_batch_lane_count<X>())>(
+      algorithm, e, {.xs = xs, .out = out});
 }
 
 template <typename Algorithm, typename E, typename X, typename R>
@@ -278,6 +637,10 @@ template <target::profile Profile, typename P, typename X, typename R>
   return evaluate(detail::select_throughput_algorithm_for<Profile, P, X>(), p, xs, out);
 }
 
+
+namespace detail {
+
+} // namespace detail
 template <target::profile Profile, typename P, typename Var,
           typename... Remaining>
   requires(sizeof...(Remaining) > 0) &&

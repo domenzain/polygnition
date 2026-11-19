@@ -1,12 +1,12 @@
 #pragma once
-#include <ranges>
-#include <span>
 #include <array>
 #include <bit>
 #include <cmath>
 #include <complex>
 #include <concepts>
 #include <cstddef>
+#include <ranges>
+#include <span>
 #include <type_traits>
 #include <utility>
 
@@ -503,6 +503,44 @@ struct split_complex {
             polygnition::fma(accum.imag, raw, coeff.imag)};
   }
 };
+
+namespace detail {
+template <typename Lane, typename Scalar>
+concept split_complex_lane_loadable = requires(Lane lane, Scalar scalar) {
+  { Lane::size() } -> std::convertible_to<std::size_t>;
+  lane[std::size_t{}] = scalar;
+};
+
+template <typename Lane, typename Scalar>
+concept split_complex_lane_storable = requires(Lane const lane, Scalar scalar) {
+  { Lane::size() } -> std::convertible_to<std::size_t>;
+  static_cast<Scalar>(lane[std::size_t{}]);
+  scalar = static_cast<Scalar>(lane[std::size_t{}]);
+};
+
+template <typename Lane, typename Scalar>
+  requires split_complex_lane_loadable<Lane, Scalar>
+[[nodiscard]] constexpr auto
+load_split_complex_aos(split_complex<Scalar> const *ptr) noexcept
+    -> split_complex<Lane> {
+  split_complex<Lane> out{};
+  for (auto i = std::size_t{}; i < Lane::size(); ++i) {
+    out.real[i] = ptr[i].real;
+    out.imag[i] = ptr[i].imag;
+  }
+  return out;
+}
+template <typename Lane, typename Scalar>
+  requires split_complex_lane_storable<Lane, Scalar>
+constexpr void store_split_complex_aos(split_complex<Lane> const &z,
+                                       split_complex<Scalar> *ptr) noexcept {
+  for (auto i = std::size_t{}; i < Lane::size(); ++i) {
+    ptr[i] = split_complex<Scalar>{static_cast<Scalar>(z.real[i]),
+                                   static_cast<Scalar>(z.imag[i])};
+  }
+}
+} // namespace detail
+
 
 template <typename> struct is_split_complex : std::false_type {};
 template <typename T>
