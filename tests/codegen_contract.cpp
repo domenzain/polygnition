@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <polygnition/arithmetic.hpp>
 #include <polygnition/knuth_eve.hpp>
+#include <polygnition/prepared.hpp>
 #include <span>
 #include <utility>
 
@@ -84,6 +85,12 @@ extern "C" [[gnu::noinline, gnu::used]] double
 polygnition_codegen_automatic_degree20(double x) {
   constexpr auto p = make_literal<20>();
   return p(x);
+}
+
+extern "C" [[gnu::noinline, gnu::used]] double
+polygnition_codegen_bound_degree20(double x) {
+  constexpr auto evaluator = poly::bind(poly::automatic, make_literal<20>());
+  return evaluator(x);
 }
 
 extern "C" [[gnu::noinline, gnu::used]] double
@@ -168,6 +175,13 @@ polygnition_codegen_batch_automatic_degree20(double const *xs, double *out,
   constexpr auto p = make_literal<20>();
   (void)poly::evaluate(poly::automatic, p, std::span<double const>{xs, n},
                        std::span<double>{out, n});
+}
+
+extern "C" [[gnu::noinline, gnu::used]] void
+polygnition_codegen_batch_bound_degree20(double const *xs, double *out,
+                                            std::size_t n) {
+  constexpr auto evaluator = poly::bind(poly::automatic, make_literal<20>());
+  (void)evaluator(std::span<double const>{xs, n}, std::span<double>{out, n});
 }
 
 extern "C" [[gnu::noinline, gnu::used]] void

@@ -215,6 +215,9 @@ stays straight-line FMA code with no runtime preprocessing. Its error bound is
 computed on the preprocessed quadratic-chain representation, so it stays useful
 even when the source coefficients are no longer in hand.
 
+`bind(strategy, p)` stores the original subject and calls ordinary `evaluate` on
+each invocation. `borrow(strategy, p)` holds the source by reference.
+
 Selection is data-driven but split by kind. `selection_key` includes value
 categories, storage, intent, degree, element widths, SIMD lane count, and
 coefficient shape; semantic rows handle algebraic facts such as Motzkin-safe
