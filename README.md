@@ -259,6 +259,9 @@ evaluation and preparation. `evaluate_opposite_points(p, x)` composes the even
 and odd residues to return `P(x)` and `P(-x)` with shared work. Polynomial and
 Taylor arguments use the existing degree and truncation rules.
 
+`polygnition/geometric_sum.hpp` provides `geometric_sum<Terms>(x)` through
+binary power/sum composition, avoiding division and cancellation near one.
+
 `polygnition/prepared.hpp` prepares an evaluator for repeated use. It performs
 preprocessing once and can select a strategy for an intended argument shape:
 
