@@ -161,6 +161,14 @@ struct static_poly : evaluatable_interface<static_poly<P>> {
   [[nodiscard]] constexpr auto cend() const noexcept { return value.cend(); }
 };
 
+// User-facing compile-time constants are ordinary static degree-0 polynomials,
+// so compile-time constants and ordinary polynomials stay in the same operator
+// algebra with the same ADL behavior.
+template <auto V>
+inline constexpr auto constant = static_poly<
+    polynomial_t<std::remove_cvref_t<decltype(V)>, 0>{
+        static_cast<std::remove_cvref_t<decltype(V)>>(V)}>{};
+
 template <typename T, int N>
 [[nodiscard]] constexpr auto degree(polynomial_t<T, N> const &) noexcept -> int {
   return N;
@@ -172,16 +180,22 @@ template <polynomial_t P>
 }
 
 namespace detail {
+enum class storage_category : unsigned {
+  any,
+  runtime,
+  static_pack,
+};
 
 struct extend_grading {
   static constexpr int priority = 0;
 };
 
-template <typename Coefficient, int Degree>
+template <typename Coefficient, int Degree, storage_category Storage>
 struct polynomial_subject_defaults {
   using coefficient_type = Coefficient;
 
   static constexpr int degree = Degree;
+  static constexpr auto storage = Storage;
   template <typename R, int D> using rebind = polynomial_t<R, D>;
   using grading = extend_grading;
 
@@ -189,16 +203,17 @@ struct polynomial_subject_defaults {
 
 } // namespace detail
 
-using detail::extend_grading, detail::polynomial_subject_defaults;
+using detail::extend_grading, detail::polynomial_subject_defaults, detail::storage_category;
 
 template <typename T, int N>
 struct polynomial_subject_traits<polynomial_t<T, N>>
-    : polynomial_subject_defaults<T, N> {};
+    : polynomial_subject_defaults<T, N, storage_category::runtime> {};
 
 template <polynomial_t P>
 struct polynomial_subject_traits<static_poly<P>>
     : polynomial_subject_defaults<typename static_poly<P>::value_type,
-                                  static_poly<P>::degree> {
+                                  static_poly<P>::degree,
+                                  storage_category::static_pack> {
   [[nodiscard]] static consteval auto static_polynomial() { return P; }
 };
 
@@ -218,6 +233,8 @@ concept polynomial_subject = requires {
       polynomial_subject_traits_t<T>::degree>;
   { polynomial_subject_traits_t<T>::degree } ->
       std::convertible_to<int>;
+  { polynomial_subject_traits_t<T>::storage } ->
+      std::convertible_to<storage_category>;
 };
 
 template <typename T>
@@ -243,6 +260,42 @@ concept coefficient_polynomial_subject =
           std::remove_cvref_t<decltype(p.coeff(coefficient_degree))>,
           typename polynomial_subject_traits_t<T>::coefficient_type>;
     };
+
+template <typename T>
+concept static_polynomial_subject =
+    coefficient_polynomial_subject<T> &&
+    polynomial_subject_traits_t<T>::storage ==
+        storage_category::static_pack;
+
+template <typename T>
+  requires static_polynomial_subject<std::remove_cvref_t<T>>
+[[nodiscard]] consteval auto static_operand_polynomial() {
+  return polynomial_subject_traits_t<T>::static_polynomial();
+}
+
+template <typename T> struct dense_polynomial_value : std::false_type {};
+template <typename T, int N>
+struct dense_polynomial_value<polynomial_t<T, N>> : std::true_type {};
+
+template <typename T>
+inline constexpr bool dense_polynomial_value_v =
+    dense_polynomial_value<std::remove_cvref_t<T>>::value;
+
+// Route dense-polynomial algebra kernels through this to propagate static_poly.
+template <auto Kernel, typename... Ops>
+[[nodiscard]] constexpr auto constexpr_lifted(Ops const &...ops) {
+  if constexpr ((static_polynomial_subject<std::remove_cvref_t<Ops>> && ...)) {
+    constexpr auto result = Kernel(static_operand_polynomial<Ops>()...);
+    using result_type = std::remove_cvref_t<decltype(result)>;
+    if constexpr (dense_polynomial_value_v<result_type>) {
+      return static_poly<result>{};
+    } else {
+      return result;
+    }
+  } else {
+    return Kernel(ops...);
+  }
+}
 
 template <typename T>
 concept graded_polynomial_operand = coefficient_polynomial_subject<T>;
@@ -373,6 +426,19 @@ template <typename Return, typename Coeff>
   using coeff_type = std::remove_cvref_t<Coeff>;
   if constexpr (custom_coefficient_lift<return_type>) {
     return coefficient_lift_traits<return_type>::template liftable<coeff_type>();
+  } else if constexpr (coefficient_polynomial_subject<return_type>) {
+    using target_traits = polynomial_subject_traits_t<return_type>;
+    using component_t = typename target_traits::coefficient_type;
+    if constexpr (same_grading_family<return_type, coeff_type>) {
+      constexpr int source_degree =
+          polynomial_subject_traits_t<coeff_type>::degree;
+      constexpr bool degree_fits = source_degree <= target_traits::degree;
+      return degree_fits &&
+             coefficient_liftable_to_impl<
+                 component_t, polynomial_coefficient_t<coeff_type>>();
+    } else {
+      return coefficient_liftable_to_impl<component_t, coeff_type>();
+    }
   } else {
     return real_storage_liftable_to_impl<return_type, coeff_type>();
   }
@@ -388,6 +454,22 @@ template <typename Return, typename Coeff>
   using return_type = std::remove_cvref_t<Return>;
   if constexpr (custom_coefficient_lift<return_type>) {
     return coefficient_lift_traits<return_type>::lift(coeff);
+  } else if constexpr (coefficient_polynomial_subject<return_type>) {
+    using traits = polynomial_subject_traits_t<return_type>;
+    using component_t = typename traits::coefficient_type;
+    return_type out{};
+    if constexpr (same_grading_family<return_type, Coeff>) {
+      constexpr int last =
+          std::min(traits::degree, polynomial_subject_traits_t<Coeff>::degree);
+      for (int d = 0; d <= last; ++d) {
+        out[coefficient_storage_index(traits::degree, d)] =
+            lift_coefficient<component_t>(coeff.coeff(d));
+      }
+    } else {
+      out[coefficient_storage_index(traits::degree, 0)] =
+          lift_coefficient<component_t>(coeff);
+    }
+    return out;
   } else {
     return lift_real_storage<Return>(coeff);
   }
@@ -678,8 +760,12 @@ template <typename P, typename X>
   requires detail::horner_evaluable_at<P, X>
 [[nodiscard]] constexpr auto tag_invoke(evaluate_t, algorithm::horner_t,
                                         P const &p, X const &x) {
-  using seed = detail::coefficient_embedding_t<detail::polynomial_coefficient_t<P>, X>;
-  return detail::horner_indexed<P, X, seed>(p, x, std::make_index_sequence<polynomial_subject_traits_t<P>::degree>{});
+  constexpr auto kernel = []<typename Subject, typename Var>(Subject const &subject, Var const &variable) {
+    using seed = detail::coefficient_embedding_t<detail::polynomial_coefficient_t<Subject>, Var>;
+    constexpr auto degree = polynomial_subject_traits_t<Subject>::degree;
+    return detail::horner_indexed<Subject, Var, seed>(subject, variable, std::make_index_sequence<degree>{});
+  };
+  return detail::constexpr_lifted<kernel>(p, x);
 }
 
 // NOTE: polynomial_t{cₙ, …, c₀}; deduction guide

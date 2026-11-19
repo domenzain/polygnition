@@ -70,7 +70,8 @@ struct read_only_line : poly::polynomial_t<double, 1> {
 namespace polygnition::polynomial {
 template <>
 struct polynomial_subject_traits<polygnition::test::trait_only_outer>
-    : polynomial_subject_defaults<polynomial_t<double, 1>, 1> {
+    : polynomial_subject_defaults<polynomial_t<double, 1>, 1,
+                                  storage_category::runtime> {
   template <int Degree>
   [[nodiscard]] static constexpr decltype(auto)
   coefficient(polygnition::test::trait_only_outer const &p) {
@@ -86,14 +87,15 @@ struct polynomial_subject_traits<polygnition::test::trait_only_outer>
 template <typename Coefficient, int Degree>
 struct polynomial_subject_traits<
     polygnition::test::indexed_subject<Coefficient, Degree>>
-    : polynomial_subject_defaults<Coefficient, Degree> {};
+    : polynomial_subject_defaults<Coefficient, Degree,
+                                  storage_category::runtime> {};
 
 template <> struct polynomial_subject_traits<polygnition::test::static_quartic>
-    : polynomial_subject_defaults<double, 4> {
+    : polynomial_subject_defaults<double, 4, storage_category::static_pack> {
   static consteval auto static_polynomial() { return polygnition::test::quartic_data; }
 };
 template <> struct polynomial_subject_traits<polygnition::test::read_only_line>
-    : polynomial_subject_defaults<double, 1> {};
+    : polynomial_subject_defaults<double, 1, storage_category::runtime> {};
 
 } // namespace polygnition::polynomial
 

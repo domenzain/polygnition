@@ -2,7 +2,7 @@
 #include <complex>
 #include <concepts>
 #include <cstdint>
-#include <polygnition/poly.hpp>
+#include <polygnition/arithmetic.hpp>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
@@ -81,7 +81,72 @@ auto expect_effective_degree_for_nested_polynomial_coefficients(T nonzero)
   ut::expect(poly::effective_degree(zero) == -1);
 }
 
+// No operator* or operator-: addition must not demand either operation.
+struct additive {
+  int value{};
+  friend constexpr auto operator+(additive a, additive b) -> additive {
+    return {a.value + b.value};
+  }
+  friend constexpr bool operator==(additive, additive) = default;
+};
+template <typename T>
+concept subtractable = requires(T x) { x - x; };
+template <typename T>
+concept multipliable = requires(T x) { x * x; };
+using additive_poly = poly::polynomial_t<additive, 1>;
+constexpr additive_poly additive_value{additive{2}, additive{3}};
+static_assert((additive_value + additive_value)[0].value == 4);
+static_assert(!subtractable<additive_poly> && !multipliable<additive_poly>);
+
 int main() {
+  ut::test("addition_same_degree") = [] {
+    // given two degree-2 polynomials
+    auto const f = poly::polynomial_t{3., 2., 1.};
+    auto const g = poly::polynomial_t{1., 0., 4.};
+
+    // when they are added
+    auto const h = f + g;
+
+    // then coefficients are summed by degree
+    ut::expect(h == poly::polynomial_t{4., 2., 5.});
+  };
+
+  ut::test("arithmetic_expressions_return_polynomial_values") = [] {
+    auto const f = poly::polynomial_t{1.0, 2.0, 3.0};
+    auto const c = poly::polynomial_t{4.0};
+    auto const zero = poly::polynomial_t{0.0};
+
+    // Check the expressions themselves: auto intentionally drops references
+    // and top-level const when deducing the values in the usage tests below.
+    static_assert(std::same_as<decltype(f + c), poly::polynomial_t<double, 2>>);
+    static_assert(std::same_as<decltype(zero + f), poly::polynomial_t<double, 2>>);
+  };
+
+  ut::test("addition_different_degree") = [] {
+    // given a degree-2 polynomial and a constant polynomial
+    auto const f = poly::polynomial_t{1., 2., 3.};
+    auto const c = poly::polynomial_t{4.};
+
+    // when they are added
+    auto const h = f + c;
+
+    // then the result keeps the higher degree and adjusts the constant term
+    static_assert(
+        std::is_same_v<decltype(h), poly::polynomial_t<double, 2> const>);
+    ut::expect(h == poly::polynomial_t{1., 2., 7.});
+  };
+
+
+
+  ut::test("degree_zero_zero_polynomial_adds_without_normalization") = [] {
+    auto const zero = poly::polynomial_t{0.0};
+    auto const f = poly::polynomial_t{1.0, 2.0, 3.0};
+    auto const h = zero + f;
+    static_assert(
+        std::is_same_v<decltype(h), poly::polynomial_t<double, 2> const>);
+    ut::expect(h == f);
+  };
+
   ut::test("effective_degree_ignores_leading_zero_storage") = [] {
     auto const p = poly::polynomial_t<int, 4>{0, 0, 7, 0, -3};
     auto const zero = poly::polynomial_t{0.0};
@@ -137,7 +202,7 @@ int main() {
 
   ut::test("equality_preserves_static_degree") = [] {
     static_assert(poly::same_polynomial(poly::polynomial_t<int, 512>{},
-                                        poly::literal<0>()));
+                                        poly::constant<0>));
     auto const zero = poly::polynomial_t{0.0};
     auto const stored_zero = poly::polynomial_t{0.0, 0.0, 0.0};
     auto const p = poly::polynomial_t{0.0, 2.0, -1.0};
@@ -159,4 +224,5 @@ int main() {
     static_assert(a != b && poly::same_polynomial(a, b) && poly::same_polynomial(b, a));
     static_assert(!poly::same_polynomial(wrap(L{1, 3}), b));
   };
+
 }

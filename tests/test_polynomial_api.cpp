@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <boost/ut.hpp>
+#include <polygnition/arithmetic.hpp>
 #include <limits>
 #include <polygnition/poly.hpp>
 #include <type_traits>
@@ -133,6 +134,23 @@ int main() {
   ut::test("mixed_static_coefficients") = [] {
     constexpr auto p = poly::literal<1, 2.0>();
     ut::expect(p(2.0) == 4.0);
+  };
+
+  ut::test("static_polynomial_value_is_semantic") = [] {
+    using p_t = decltype(poly::literal<1.0, 2.0, 3.0>());
+    auto const p = p_t{};
+    auto const shifted = p + poly::literal<1.0>();
+    ut::expect(p(2.0) == 11.0);
+    ut::expect(p == poly::literal<1.0, 2.0, 3.0>());
+    ut::expect(shifted == poly::polynomial_t{1.0, 2.0, 4.0});
+  };
+
+  ut::test("degree_zero_zero_polynomial_is_valid_static_pack") = [] {
+    constexpr auto zero = poly::literal<0.0>();
+    auto const f = poly::polynomial_t{2.0, 3.0, 4.0};
+    auto const sum = f + zero;
+    ut::expect(sum == f);
+    ut::expect(zero(123.0) == 0.0);
   };
 
   ut::test("explicit_tag_invoke_customization") = [] {
