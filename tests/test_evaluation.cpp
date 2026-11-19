@@ -198,6 +198,20 @@ static_assert(
     poly::detail::coefficient_liftable_to<double, rvalue_only_lift_coeff>);
 static_assert(poly::detail::lift_coefficient<double>(
                   rvalue_only_lift_coeff{7.0}) == 7.0);
+constexpr auto complex_fma_result = polygnition::fma(
+    std::complex<double>{0.75, -1.25}, std::complex<double>{-2.0, 0.625},
+    std::complex<double>{3.5, -0.875});
+static_assert(complex_fma_result == std::complex<double>{2.78125, 2.09375});
+static_assert(polygnition::fma(std::complex<double>{0.75, -1.25}, -2.0,
+                               std::complex<double>{3.5, -0.875}) ==
+              std::complex<double>{2.0, 1.625});
+constexpr auto extensible_complex_fma = polygnition::fma(
+    std::complex<fma_only_value>{{1.0}, {2.0}},
+    std::complex<fma_only_value>{{3.0}, {4.0}},
+    std::complex<fma_only_value>{{5.0}, {6.0}});
+static_assert(extensible_complex_fma.real().value == 0.0);
+static_assert(extensible_complex_fma.imag().value == 16.0);
+
 } // namespace
 
 int main() {
@@ -310,6 +324,20 @@ int main() {
     static_assert(got == expected);
     static_assert(got.derivative<0>() == 23.0);
     static_assert(got.derivative<1>() == 38.0);
+  };
+
+  ut::test("knuth_iota_double_complex") = [] {
+    // p(z) = 1·z³ + 2·z² + 3·z + 4
+    // coefficients c₃..c₀ = {1,2,3,4}
+    constexpr auto N = 3;
+    auto const p = dev::iota_poly<double, N>(); // {1,2,3,4} ≡ c₃..c₀
+    auto const z = std::complex<double>{1.2, -0.7};
+    auto const z2 = z * z;  // z²
+    auto const z3 = z2 * z; // z³
+    auto const expected = 1.0 * z3 + 2.0 * z2 + 3.0 * z + 4.0;
+    auto const got = poly::evaluate(poly::knuth, p, z);
+    ut::expect(ut::approx(got.real(), expected.real(), 1e-12));
+    ut::expect(ut::approx(got.imag(), expected.imag(), 1e-12));
   };
 
   ut::test("multivariate") = [] {

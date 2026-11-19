@@ -1,5 +1,6 @@
 #pragma once
 #include <cmath>
+#include <complex>
 #include <concepts>
 #include <cstddef>
 #include <type_traits>
@@ -146,9 +147,138 @@ struct fma_t {
                                 std::forward<C>(c));
   }
 
+  template <typename T>
+    requires requires(fma_t const &fma_op, T a, T b, T c) {
+      {
+        fma_op(-a, b, fma_op(a, b, c))
+      } -> std::convertible_to<T>;
+    }
+  [[nodiscard]] friend constexpr auto
+  tag_invoke(fma_t fma_op, std::complex<T> accum, std::complex<T> raw,
+             std::complex<T> coeff)
+      noexcept(noexcept(std::complex<T>{
+          fma_op(-accum.imag(), raw.imag(),
+                 fma_op(accum.real(), raw.real(), coeff.real())),
+          fma_op(accum.imag(), raw.real(),
+                 fma_op(accum.real(), raw.imag(), coeff.imag()))}))
+      -> std::complex<T> {
+    return {fma_op(-accum.imag(), raw.imag(),
+                   fma_op(accum.real(), raw.real(), coeff.real())),
+            fma_op(accum.imag(), raw.real(),
+                   fma_op(accum.real(), raw.imag(), coeff.imag()))};
+  }
+
+  template <typename T, typename U>
+    requires(!std::same_as<std::remove_cvref_t<U>, std::complex<T>>) &&
+            requires(fma_t const &fma_op, T accum, U const &raw, T coeff) {
+      { fma_op(accum, raw, coeff) } -> std::convertible_to<T>;
+    }
+  [[nodiscard]] friend constexpr auto
+  tag_invoke(fma_t fma_op, std::complex<T> accum, U const &raw,
+             std::complex<T> coeff)
+      noexcept(noexcept(std::complex<T>{
+          fma_op(accum.real(), raw, coeff.real()),
+          fma_op(accum.imag(), raw, coeff.imag())}))
+      -> std::complex<T> {
+    return {fma_op(accum.real(), raw, coeff.real()),
+            fma_op(accum.imag(), raw, coeff.imag())};
+  }
 };
 
 inline constexpr fma_t fma{};
+
+template <typename T>
+struct split_complex {
+  using value_type = T;
+
+  T real{};
+  T imag{};
+
+  constexpr split_complex() noexcept = default;
+  constexpr explicit(false) split_complex(T r) noexcept : real(r), imag{} {}
+  constexpr split_complex(T r, T i) noexcept : real(r), imag(i) {}
+
+  friend constexpr auto operator+(split_complex a, split_complex b) noexcept
+      -> split_complex {
+    return {a.real + b.real, a.imag + b.imag};
+  }
+
+  friend constexpr auto operator-(split_complex a, split_complex b) noexcept
+      -> split_complex {
+    return {a.real - b.real, a.imag - b.imag};
+  }
+
+  friend constexpr auto operator-(split_complex a) noexcept -> split_complex {
+    return {-a.real, -a.imag};
+  }
+
+  friend constexpr auto operator*(split_complex a, split_complex b) noexcept
+      -> split_complex {
+    return {(a.real * b.real) - (a.imag * b.imag),
+            (a.real * b.imag) + (a.imag * b.real)};
+  }
+
+  friend constexpr auto operator/(split_complex a, split_complex b) noexcept
+      -> split_complex {
+    auto const norm = (b.real * b.real) + (b.imag * b.imag);
+    return {((a.real * b.real) + (a.imag * b.imag)) / norm,
+            ((a.imag * b.real) - (a.real * b.imag)) / norm};
+  }
+
+  [[nodiscard]] friend constexpr auto tag_invoke(fma_t, split_complex accum,
+                                                 split_complex raw,
+                                                 split_complex coeff)
+      noexcept(noexcept(split_complex{
+          detail::fma_fallback(-accum.imag, raw.imag,
+                               detail::fma_fallback(accum.real, raw.real,
+                                                    coeff.real)),
+          detail::fma_fallback(accum.imag, raw.real,
+                               detail::fma_fallback(accum.real, raw.imag,
+                                                    coeff.imag))}))
+      -> split_complex {
+    return {polygnition::fma(-accum.imag, raw.imag,
+                             polygnition::fma(accum.real, raw.real,
+                                              coeff.real)),
+            polygnition::fma(accum.imag, raw.real,
+                             polygnition::fma(accum.real, raw.imag,
+                                              coeff.imag))};
+  }
+
+  template <typename U>
+    requires requires(split_complex accum, U const &raw, split_complex coeff) {
+      { detail::fma_fallback(accum.real, raw, coeff.real) } ->
+          std::convertible_to<T>;
+      { detail::fma_fallback(accum.imag, raw, coeff.imag) } ->
+          std::convertible_to<T>;
+    }
+  [[nodiscard]] friend constexpr auto tag_invoke(fma_t, split_complex accum,
+                                                 U const &raw,
+                                                 split_complex coeff)
+      noexcept(noexcept(split_complex{
+          detail::fma_fallback(accum.real, raw, coeff.real),
+          detail::fma_fallback(accum.imag, raw, coeff.imag)})) -> split_complex {
+    return {polygnition::fma(accum.real, raw, coeff.real),
+            polygnition::fma(accum.imag, raw, coeff.imag)};
+  }
+};
+
+template <typename> struct is_split_complex : std::false_type {};
+template <typename T>
+struct is_split_complex<split_complex<T>> : std::true_type {};
+template <typename T>
+inline constexpr bool is_split_complex_v =
+    is_split_complex<std::remove_cvref_t<T>>::value;
+template <typename T>
+concept split_complex_like = is_split_complex_v<T>;
+
+
+template <typename> struct is_complex : std::false_type {};
+template <typename T> struct is_complex<std::complex<T>> : std::true_type {};
+template <typename T>
+inline constexpr bool is_complex_v =
+    is_complex<std::remove_cvref_t<T>>::value;
+template <typename T>
+concept complex = is_complex_v<T>;
 
 template <typename T>
 concept ring_ops = std::semiregular<T> && requires(T a, T b) {

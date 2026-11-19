@@ -1,5 +1,6 @@
 #include <boost/ut.hpp>
 #include <cfenv>
+#include <complex>
 #include <limits>
 #include <polygnition/poly.hpp>
 
@@ -19,5 +20,11 @@ int main() {
     check_real(poly::horner);
     check_real(poly::estrin);
     check_real(poly::dorn<2>);
+
+    std::feclearexcept(FE_ALL_EXCEPT);
+    auto const got = poly::evaluate(
+        poly::knuth, p, std::complex<double>{unused, unused});
+    ut::expect(got == std::complex<double>{7.0, 0.0});
+    ut::expect((std::fetestexcept(FE_INVALID) & FE_INVALID) == 0);
   };
 }

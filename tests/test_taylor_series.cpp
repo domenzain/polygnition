@@ -47,6 +47,8 @@ constexpr auto order_21_series = [] {
 static_assert(order_21_series.derivative<21>() == 51090942171709440000.0);
 using runtime_quadratic = poly::polynomial_t<double, 2>;
 using static_quadratic = decltype(poly::literal<1.0, 2.0, 3.0>());
+using counted_complex_quadratic =
+    poly::polynomial_t<std::complex<counted>, 2>;
 static_assert(can_expand_at<1, runtime_quadratic, double>);
 static_assert(can_expand_at<1, static_quadratic, double>);
 static_assert(!can_expand_at<1, runtime_quadratic, unrelated_center>);

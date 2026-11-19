@@ -116,6 +116,7 @@ static_assert((-mutable_negation_input)[1].value == -3);
 struct no_common_scalar {};
 
 using runtime_linear = poly::polynomial_t<double, 1>;
+using complex_linear = poly::polynomial_t<std::complex<double>, 1>;
 using static_linear = decltype(poly::literal<1.0, 2.0>());
 static_assert(scalar_addable<runtime_linear, double>);
 static_assert(scalar_subtractable<runtime_linear, double>);
@@ -123,6 +124,10 @@ static_assert(scalar_multipliable<runtime_linear, double>);
 static_assert(scalar_addable<static_linear, double>);
 static_assert(scalar_subtractable<static_linear, double>);
 static_assert(scalar_multipliable<static_linear, double>);
+static_assert(scalar_addable<complex_linear, double>);
+static_assert(std::same_as<decltype(std::declval<complex_linear>() +
+                                    std::declval<runtime_linear>()),
+                           complex_linear>);
 static_assert(!scalar_addable<runtime_linear, no_common_scalar>);
 static_assert(!scalar_subtractable<runtime_linear, no_common_scalar>);
 static_assert(!scalar_multipliable<runtime_linear, no_common_scalar>);
@@ -541,12 +546,22 @@ int main() {
     static_assert(static_q == poly::literal<2.0, -1.0, 4.0>());
   };
 
+  ut::test("complex_scalar_division") = [] {
+    auto const p = poly::polynomial_t{std::complex<double>{2.0, 4.0},
+                                      std::complex<double>{6.0, -2.0}};
+    auto const q = p / 2;
+
+    ut::expect(q == poly::polynomial_t{std::complex<double>{1.0, 2.0},
+                                       std::complex<double>{3.0, -1.0}});
+  };
+
   ut::test("polynomial_division") = [] {
     auto const u = poly::polynomial_t{2.0, 5.0, 3.0, 4.0};
     auto const f = poly::polynomial_t{1.0, 2.0, 1.0};
     auto const [q, r] = poly::divide(u, f);
 
     static_assert(poly::field_coefficient<double>);
+    static_assert(poly::field_coefficient<std::complex<double>>);
     static_assert(!poly::field_coefficient<int>);
     static_assert(!polynomial_divisible<poly::polynomial_t<int, 1>,
                                         poly::polynomial_t<int, 0>>);

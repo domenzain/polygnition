@@ -2,9 +2,11 @@
 #include "polygnition/util.hpp"
 #include <algorithm>
 #include <array>
+#include <complex>
 #include <concepts>
 #include <cstddef>
 #include <initializer_list>
+#include <limits>
 #include <ranges>
 #include <tuple>
 #include <type_traits>
@@ -13,6 +15,7 @@
 namespace polygnition::polynomial {
 namespace algorithm {
 struct horner_t {};
+struct knuth_t {};
 struct multivariate_horner_t {};
 struct estrin_t {};
 template <int K> struct dorn_t {
@@ -22,6 +25,7 @@ template <int K> struct dorn_t {
 } // namespace algorithm
 
 inline constexpr algorithm::horner_t horner{};
+inline constexpr algorithm::knuth_t knuth{};
 inline constexpr algorithm::multivariate_horner_t multivariate_horner{};
 inline constexpr algorithm::estrin_t estrin{};
 template <int K> inline constexpr algorithm::dorn_t<K> dorn{};
@@ -383,6 +387,8 @@ template <typename T> concept executable_algorithm = true;
 template <typename T> struct value_shape {
   using scalar_type = std::remove_cvref_t<T>;
 };
+template <typename T> struct value_shape<std::complex<T>> { using scalar_type = T; };
+template <typename T> struct value_shape<split_complex<T>> { using scalar_type = T; };
 template <typename T, int N>
 struct value_shape<polynomial_t<T, N>> : value_shape<T> {};
 
@@ -408,7 +414,7 @@ struct error_scalar<T, true> {
 template <typename T>
 using error_scalar_t = typename error_scalar<std::remove_cvref_t<T>>::type;
 
-template <typename T> concept lattice_value = arithmetic<T>;
+template <typename T> concept lattice_value = arithmetic<T> || complex<T> || split_complex_like<T>;
 template <typename Coeff, typename Var, typename> struct coefficient_embedding_impl {};
 template <typename Coeff, typename Var>
   requires (!coefficient_polynomial_subject<Var>) && requires { std::declval<Coeff>() * std::declval<Var>(); } &&
@@ -424,7 +430,8 @@ template <typename A, typename B>
   requires lattice_value<A> && lattice_value<B>
 struct coefficient_join<A, B, void> {
   using scalar = common_with_all_t<scalar_component_t<A>, scalar_component_t<B>>;
-  using type = scalar;
+  using type = std::conditional_t<split_complex_like<A> || split_complex_like<B>, split_complex<scalar>,
+                std::conditional_t<complex<A> || complex<B>, std::complex<scalar>, scalar>>;
 };
 template <typename Coeff, typename Var>
   requires lattice_value<Coeff> && lattice_value<Var>
@@ -557,11 +564,50 @@ template <int Degree, typename P>
                 "coefficient degree exceeds polynomial degree");
   return p.coeff(Degree);
 }
+template <typename T>
+concept complex_lattice_value = complex<T> || split_complex_like<T>;
+
+template <typename T>
+[[nodiscard]] constexpr decltype(auto) value_real_part(T const &value) noexcept {
+  using value_type = std::remove_cvref_t<T>;
+  if constexpr (split_complex_like<value_type>) {
+    return (value.real);
+  } else if constexpr (complex<value_type>) {
+    return value.real();
+  } else {
+    return (value);
+  }
+}
+
+template <typename T>
+[[nodiscard]] constexpr auto value_imag_part(T const &value) noexcept {
+  using value_type = std::remove_cvref_t<T>;
+  if constexpr (split_complex_like<value_type>) {
+    return value.imag;
+  } else if constexpr (complex<value_type>) {
+    return value.imag();
+  } else {
+    (void)value;
+    return scalar_component_t<value_type>{};
+  }
+}
+
+template <typename T>
+using value_real_part_t =
+    std::remove_cvref_t<decltype(value_real_part(std::declval<T const &>()))>;
+
+template <typename T>
+using value_imag_part_t =
+    std::remove_cvref_t<decltype(value_imag_part(std::declval<T const &>()))>;
+
 template <typename Return, typename Source>
 [[nodiscard]] consteval auto real_storage_liftable_to_impl() -> bool {
   using return_type = std::remove_cvref_t<Return>;
   using source_type = std::remove_cvref_t<Source>;
-  if constexpr (std::convertible_to<Source const &, Return>) {
+  if constexpr (complex_lattice_value<return_type> ||
+                complex_lattice_value<source_type>) {
+    return false;
+  } else if constexpr (std::convertible_to<Source const &, Return>) {
     return true;
   } else {
     return requires(Source const &source) {
@@ -623,6 +669,14 @@ template <typename Return, typename Coeff>
     } else {
       return coefficient_liftable_to_impl<component_t, coeff_type>();
     }
+  } else if constexpr (complex_lattice_value<return_type>) {
+    using component_t = typename return_type::value_type;
+    return coefficient_liftable_to_impl<component_t,
+                                        value_real_part_t<coeff_type>>() &&
+           coefficient_liftable_to_impl<component_t,
+                                        value_imag_part_t<coeff_type>>();
+  } else if constexpr (complex_lattice_value<coeff_type>) {
+    return false;
   } else {
     return real_storage_liftable_to_impl<return_type, coeff_type>();
   }
@@ -654,6 +708,10 @@ template <typename Return, typename Coeff>
           lift_coefficient<component_t>(coeff);
     }
     return out;
+  } else if constexpr (complex_lattice_value<return_type>) {
+    using component_t = typename return_type::value_type;
+    return return_type{lift_coefficient<component_t>(value_real_part(coeff)),
+                       lift_coefficient<component_t>(value_imag_part(coeff))};
   } else {
     return lift_real_storage<Return>(coeff);
   }
@@ -1012,6 +1070,127 @@ dorn_sum(P const &p, Var const &x, Y const &y) {
   }
 }
 
+// TAOCP vol. 2, §4.6.4, eq. (3) (p. 487). For real coefficients at z = x + iy,
+// reduce modulo the conjugate-pair quadratic, then reconstruct p(z) = a*z + b.
+template <typename P, typename Component, typename Tail, std::size_t... I>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+knuth_split_components_indexed(P const &p, Component const &x,
+                               Component const &y, Tail tail,
+                               std::index_sequence<I...> indices)
+    -> split_complex<Component> {
+  auto const two_x = x + x;
+  auto const [a, b] = indexed_fold(
+      std::pair{lift_coefficient<Component>(p[0]),
+                lift_coefficient<Component>(p[1])},
+      [&](auto const &remainder, auto index) {
+        return std::pair{
+            polygnition::fma(two_x, remainder.first, remainder.second),
+            tail(remainder.first,
+                 lift_coefficient<Component>(p[decltype(index)::value + 2]))};
+      },
+      indices);
+  return {polygnition::fma(x, a, b), y * a};
+}
+
+template <std::floating_point T>
+[[nodiscard]] constexpr auto knuth_component_in_range(T value) -> bool {
+  // Each square is at most 2^(max_exponent-2), so their sum is representable.
+  // An exact power-of-two threshold also works during constant evaluation.
+  constexpr T limit = [] {
+    T bound{1};
+    for (int exponent = 1; exponent < std::numeric_limits<T>::max_exponent / 2;
+         ++exponent)
+      bound *= T{2};
+    return bound;
+  }();
+  return value >= -limit && value <= limit;
+}
+
+template <typename Component>
+[[nodiscard]] constexpr auto knuth_components_in_range(Component const &x,
+                                                       Component const &y)
+    -> bool {
+  if constexpr (std::floating_point<Component>) {
+    return knuth_component_in_range(x) && knuth_component_in_range(y);
+  } else {
+    // Custom scalar algebras and roundoff traces define their own arithmetic.
+    return true;
+  }
+}
+
+template <typename P, typename Component, bool UnitNorm = false>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+knuth_split_components_unchecked(P const &p, Component const &x,
+                                 Component const &y)
+    -> split_complex<Component> {
+  constexpr auto degree = polynomial_subject_traits_t<P>::degree;
+  if constexpr (degree == 0) {
+    return {lift_coefficient<Component>(coefficient_by_degree<0>(p)),
+            Component{}};
+  } else if constexpr (degree == 1) {
+    // No quadratic relation is needed for a linear polynomial. Forming its
+    // norm would introduce both extra work and avoidable overflow/0*infinity.
+    auto const leading = lift_coefficient<Component>(p[0]);
+    return {polygnition::fma(x, leading, lift_coefficient<Component>(p[1])),
+            y * leading};
+  } else {
+    auto const indices =
+        std::make_index_sequence<static_cast<std::size_t>(degree - 1)>{};
+    {
+      auto const minus_norm = Component{} - polygnition::fma(x, x, y * y);
+      return knuth_split_components_indexed(
+          p, x, y,
+          [&](auto const &a, auto const &coefficient) {
+            return polygnition::fma(minus_norm, a, coefficient);
+          },
+          indices);
+    }
+  }
+}
+
+template <typename P, typename Component, bool UnitNorm = false>
+[[nodiscard]] [[gnu::noinline, gnu::cold]] constexpr auto
+knuth_split_components_horner_fallback(P const &p, Component const &x,
+                                       Component const &y)
+    -> split_complex<Component> {
+  using argument = split_complex<Component>;
+  constexpr auto degree = polynomial_subject_traits_t<P>::degree;
+  return horner_indexed<P, argument, argument>(
+      p, argument{x, y},
+      std::make_index_sequence<static_cast<std::size_t>(degree)>{});
+}
+
+template <typename P, typename Component>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+knuth_split_components_horner_fallback_inline(P const &p, Component const &x,
+                                              Component const &y)
+    -> split_complex<Component> {
+  using argument = split_complex<Component>;
+  constexpr auto degree = polynomial_subject_traits_t<P>::degree;
+  return horner_indexed<P, argument, argument>(
+      p, argument{x, y},
+      std::make_index_sequence<static_cast<std::size_t>(degree)>{});
+}
+
+template <typename P, typename Component, bool UnitNorm = false,
+          bool OutlineFallback = true>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+knuth_split_components(P const &p, Component const &x, Component const &y)
+    -> split_complex<Component> {
+  constexpr auto degree = polynomial_subject_traits_t<P>::degree;
+  if constexpr (degree < 2 || UnitNorm) {
+    return knuth_split_components_unchecked<P, Component, UnitNorm>(p, x, y);
+  } else if (!knuth_components_in_range(x, y)) {
+    if constexpr (OutlineFallback) {
+      return knuth_split_components_horner_fallback<P, Component, UnitNorm>(
+          p, x, y);
+    } else {
+      return knuth_split_components_horner_fallback_inline<P>(p, x, y);
+    }
+  } else {
+    return knuth_split_components_unchecked<P, Component, UnitNorm>(p, x, y);
+  }
+}
 template <int Degree, typename P>
 [[nodiscard]] constexpr auto coefficient_by_degree_or_zero(P const &p) noexcept
     -> polynomial_coefficient_t<P> {
@@ -1319,6 +1498,36 @@ struct evaluation_scheme_impl<algorithm::estrin_t>
     return estrin_eval_as<Compute>(p, x);
   }
 };
+
+template <typename Algorithm, bool UnitNorm>
+struct knuth_evaluation_scheme : evaluation_scheme_base<Algorithm> {
+
+  template <typename P>
+    requires coefficient_polynomial_subject<std::remove_cvref_t<P>> &&
+             arithmetic<polynomial_coefficient_t<std::remove_cvref_t<P>>>
+  [[nodiscard]] static constexpr decltype(auto) prepare(Algorithm,
+                                                        P &&p) noexcept {
+    return std::forward<P>(p);
+  }
+
+  template <typename Compute, typename P, typename Var>
+    requires coefficient_polynomial_subject<P> &&
+             arithmetic<polynomial_coefficient_t<P>> &&
+             complex_lattice_value<std::remove_cvref_t<Compute>> &&
+             complex_lattice_value<std::remove_cvref_t<Var>>
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE static constexpr auto
+  eval(P const &p, Var const &z) {
+    using component_t = typename Compute::value_type;
+    auto const y = knuth_split_components<P, component_t, UnitNorm, true>(
+        p, lift_coefficient<component_t>(value_real_part(z)),
+        lift_coefficient<component_t>(value_imag_part(z)));
+    return Compute{y.real, y.imag};
+  }
+};
+
+template <>
+struct evaluation_scheme_impl<algorithm::knuth_t>
+    : knuth_evaluation_scheme<algorithm::knuth_t, false> {};
 
 } // namespace detail
 

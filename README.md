@@ -116,6 +116,7 @@ struct response_t {
 | `poly::horner` | Small degrees, integral rings, custom rings, and the boring reliable baseline. |
 | `poly::estrin` | Explicit shorter dependency trees by recursively evaluating coefficient pairs in powers of `x²`. |
 | `poly::dorn<K>` | Medium and high-degree floating-point polynomials where extra independent multiply chains expose instruction-level parallelism. |
+| `poly::knuth` | Real-coefficient polynomials evaluated at `std::complex<T>` points. |
 | `poly::multivariate_horner` | Polynomials whose coefficients are themselves callable polynomials. |
 
 ## Algebra helpers
@@ -138,7 +139,8 @@ stored extent.
 
 `poly::divide(u, f)` performs quotient/remainder long division over
 `poly::field_coefficient` domains: coefficient types where approximate-field
-division is semantically accepted (floating-point scalars by default). A `polynomial_t<T, M>` divisor must actually
+division is semantically accepted (floating-point scalars and complex
+floating-point scalars by default). A `polynomial_t<T, M>` divisor must actually
 have degree `M`; `divide` throws `std::invalid_argument` if the stored leading
 coefficient is zero.
 

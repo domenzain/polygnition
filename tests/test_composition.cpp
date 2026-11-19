@@ -145,6 +145,21 @@ int main() {
     ut::expect(true);
   };
 
+  ut::test("complex_coefficients_and_lanes_compose") = [] {
+    auto const p = poly::polynomial_t<std::complex<double>, 2>{
+        std::complex<double>{1.0, 2.0}, std::complex<double>{-2.0, 1.0},
+        std::complex<double>{3.0, -1.0}};
+    auto const q = poly::polynomial_t{2.0F, -0.5F};
+    auto const r = p(q);
+    static_assert(
+        std::same_as<decltype(r),
+                     poly::polynomial_t<std::complex<double>, 2> const>);
+    auto const jet = p(poly::dual<float>{1.0F, 0.5F});
+    static_assert(
+        std::same_as<decltype(jet), poly::dual<std::complex<double>> const>);
+    ut::expect(jet.coeff(0) == p(0.5));
+    ut::expect(jet.coeff(1) == poly::differentiate(p)(0.5));
+  };
 
 
   ut::test("convolution_visits_only_existing_products") = [] {

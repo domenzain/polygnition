@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <boost/ut.hpp>
+#include <complex>
 #include <polygnition/arithmetic.hpp>
 #include <limits>
 #include <polygnition/poly.hpp>
@@ -25,6 +26,11 @@ using dense_bilinear = poly::polynomial_t<dense_linear, 1>;
 using dense_trilinear = poly::polynomial_t<dense_bilinear, 1>;
 static_assert(sizeof(dense_bilinear) == 4 * sizeof(double));
 static_assert(sizeof(dense_trilinear) == 8 * sizeof(double));
+static_assert(polygnition::is_complex_v<std::complex<double> const &>);
+static_assert(polygnition::complex<std::complex<double>>);
+static_assert(polygnition::complex<std::complex<double> const &>);
+static_assert(!polygnition::is_complex_v<double>);
+static_assert(!polygnition::complex<double>);
 static_assert(poly::literal<1.0, 2.0, 3.0>()[1] == 2.0);
 static_assert(poly::literal<1.0, 2.0, 3.0>().coeff<2>() == 1.0);
 static_assert(poly::literal<1.0, 2.0, 3.0>().coeff<0>() == 3.0);
@@ -38,6 +44,9 @@ using scalar_quadratic_t = poly::polynomial_t<double, 2>;
 using inner_quadratic_t = poly::polynomial_t<double, 2>;
 using multivariate_quadratic_t = poly::polynomial_t<inner_quadratic_t, 2>;
 using static_quadratic_t = decltype(poly::literal<1.0, 2.0, 3.0>());
+using complex_coeff_quadratic_t =
+    poly::polynomial_t<std::complex<double>, 2>;
+
 struct unsupported_argument {};
 
 struct multiply_only_argument {};
@@ -96,6 +105,14 @@ static_assert(!can_call_explicit<poly::algorithm::multivariate_horner_t,
                                  incompatible_multivariate_t, double, double>);
 static_assert(can_call_explicit<poly::algorithm::multivariate_horner_t,
                                 multivariate_quadratic_t, double, double>);
+static_assert(!can_call_explicit<poly::algorithm::knuth_t, scalar_quadratic_t,
+                                 double>);
+static_assert(can_call_explicit<poly::algorithm::knuth_t, scalar_quadratic_t,
+                                std::complex<double>>);
+static_assert(!can_call_explicit<poly::algorithm::knuth_t,
+                                 complex_coeff_quadratic_t,
+                                 std::complex<double>>);
+
 struct sentinel_algorithm {};
 
 constexpr auto tag_invoke(poly::evaluate_t, sentinel_algorithm,

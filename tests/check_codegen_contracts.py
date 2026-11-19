@@ -121,6 +121,10 @@ def check(args, build_dir: Path):
     if instruction_mnemonics(composed) != instruction_mnemonics(literal):
         raise AssertionError("composition no longer matches literal instruction shape")
     automatic_degree12 = function_body(assembly, "polygnition_codegen_automatic_degree12")
+    complex_coeff_real_horner = function_body(
+        assembly, "polygnition_codegen_complex_coeff_real_horner")
+    complex_fma = function_body(
+        assembly, "polygnition_codegen_complex_fma")
     static_bridge_degree20 = function_body(
         assembly, "polygnition_codegen_static_bridge_degree20")
     dorn2_degree20 = function_body(assembly, "polygnition_codegen_dorn2_degree20")
@@ -129,6 +133,17 @@ def check(args, build_dir: Path):
 
     reject(r"\b(call|j[a-z]+)\b", automatic_degree12,
            "automatic low-degree Horner evaluation should be straight-line code")
+    if count_fma(complex_coeff_real_horner) < 6:
+        raise AssertionError(
+            "complex-coefficient Horner at a real point should lower to scalar FMA chains")
+    reject(r"\b(v?mulsd|vfnmadd\w*sd|call|j[a-z]+)\b",
+           complex_coeff_real_horner,
+           "complex-coefficient Horner should multiply by the real operand, not a lifted complex zero")
+    if count(r"\bvfn?madd\w*sd\b", complex_fma) < 4:
+        raise AssertionError(
+            "all-complex fma should lower to four scalar component FMAs")
+    reject(r"\bcall\b", complex_fma,
+           "all-complex fma should inline its scalar component algebra")
     reject(r"\bsub\s+rsp\b|\brep\s+movs\w*\b|\bmemcpy\b|\bv?mov\w*\s+(?:xmmword|ymmword|qword|dword)?\s*ptr\s*\[(?:rsp|rbp)",
            static_bridge_degree20,
            "passing a static literal by value should not materialize coefficient storage")
