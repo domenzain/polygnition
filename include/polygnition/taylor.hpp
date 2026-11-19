@@ -75,4 +75,16 @@ concept taylor_polynomial = detail::taylor_series_operand<T>;
 static_assert(closed_ring<taylor_series<double, 2>>);
 static_assert(std::is_aggregate_v<taylor_series<double, 0>>);
 
+template <int Order, typename P, typename X>
+  requires detail::graded_polynomial_operand<P> &&
+           detail::horner_evaluable_at<P, X>
+[[nodiscard]] constexpr auto series_expansion(P const &p, X const &x) {
+  static_assert(Order >= 0, "series expansion order must be non-negative");
+  using seed =
+      detail::coefficient_embedding_t<detail::polynomial_coefficient_t<P>, X>;
+  auto shifted = detail::truncated_shift_composition<seed, Order>(p, x);
+  return taylor_series<typename decltype(shifted)::value_type, Order>{
+      std::move(shifted)};
+}
+
 } // namespace polygnition::polynomial

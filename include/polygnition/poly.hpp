@@ -372,6 +372,19 @@ using value_shape_t = value_shape<std::remove_cvref_t<T>>;
 
 template <typename T>
 using scalar_component_t = typename value_shape_t<T>::scalar_type;
+template <typename T, bool = coefficient_polynomial_subject<
+                          std::remove_cvref_t<T>>>
+struct error_scalar {
+  using type = scalar_component_t<T>;
+};
+
+template <typename T>
+struct error_scalar<T, true> {
+  using type = typename error_scalar<polynomial_coefficient_t<T>>::type;
+};
+
+template <typename T>
+using error_scalar_t = typename error_scalar<std::remove_cvref_t<T>>::type;
 
 template <typename T> concept lattice_value = arithmetic<T>;
 template <typename Coeff, typename Var, typename> struct coefficient_embedding_impl {};
@@ -568,6 +581,34 @@ template <typename Return, typename Coeff>
   }
 }
 
+// Join the scalar precision of a power without changing its variable algebra.
+template <typename Scalar, typename X>
+[[nodiscard]] constexpr auto promote_power_argument(X const &x) {
+  if constexpr (std::same_as<Scalar, error_scalar_t<X>>) {
+    return x;
+  } else if constexpr (arithmetic<Scalar> && lattice_value<X> &&
+                       requires { lift_coefficient<coefficient_join_t<Scalar, X>>(x); }) {
+    return lift_coefficient<coefficient_join_t<Scalar, X>>(x);
+  } else if constexpr (arithmetic<Scalar> && coefficient_polynomial_subject<X> &&
+                       arithmetic<error_scalar_t<X>> &&
+                       requires { lift_coefficient<decltype(x * Scalar{1})>(x); }) {
+    // The result of scalar multiplication preserves every stored degree and
+    // Taylor order. Only its type is used; lifting copies exact coefficients.
+    return lift_coefficient<decltype(x * Scalar{1})>(x);
+  } else {
+    return x;
+  }
+}
+
+template <typename Return, typename Var>
+[[nodiscard]] constexpr auto recurrence_variable(Var const &x) {
+  if constexpr (coefficient_polynomial_subject<Var> ||
+                coefficient_polynomial_subject<Return>)
+    return promote_power_argument<error_scalar_t<Return>>(x);
+  else
+    return lift_coefficient<Return>(x);
+}
+
 // A flat fold avoids template-depth growth for fixed-size accumulators. Check
 // every step before using it; type-changing recurrences need the recursive path.
 // Both paths derive their result type and execution from the same steps.
@@ -657,6 +698,34 @@ coefficient_horner_fold(P const &p, Seed seed, Step step) {
       p, seed, step,
       std::make_index_sequence<static_cast<std::size_t>(
           polynomial_subject_traits_t<P>::degree)>{});
+}
+
+// Horner substitution at shift + ε gives the shift of TAOCP vol. 2,
+// §4.6.4, eq. (7) (p. 489), as in ex. 2 (p. 515), truncated to OutputOrder.
+template <typename R, int OutputOrder, typename P, typename X>
+  requires(OutputOrder >= 0) && coefficient_polynomial_subject<P>
+[[nodiscard]] constexpr auto truncated_shift_composition(P const &p,
+                                                         X const &shift) {
+  auto const variable = recurrence_variable<R>(shift);
+  return coefficient_horner_fold(
+      p,
+      [](auto const &leading) {
+        auto const value = lift_coefficient<R>(leading);
+        polynomial_t<std::remove_cvref_t<decltype(value)>, OutputOrder> out{};
+        out.back() = value;
+        return out;
+      },
+      [&](auto const &accum, auto const &coeff) {
+        auto const addend = lift_coefficient<R>(coeff);
+        using result_coeff =
+            decltype(polygnition::fma(accum.back(), variable, addend));
+        polynomial_t<result_coeff, OutputOrder> out{};
+        for (int i = 0; i < OutputOrder; ++i) {
+          out[i] = polygnition::fma(accum[i], variable, accum[i + 1]);
+        }
+        out.back() = polygnition::fma(accum.back(), variable, addend);
+        return out;
+      });
 }
 
 template <typename Seed, typename Accum, typename Var, typename Coeff>

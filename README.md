@@ -140,6 +140,19 @@ have degree `M`; `divide` throws `std::invalid_argument` if the stored leading
 coefficient is zero.
 
 
+## Polynomial constants and Taylor arithmetic
+
+`poly::constant<V>` represents a constant as a static degree-zero polynomial.
+For example, `poly::constant<2> * 3` and
+`poly::constant<2> + poly::constant<3>` both return polynomial values. Use
+`V` itself where a scalar is required.
+
+When migrating from the historical API, use `poly::constant<V>` for a
+type-level polynomial constant and ordinary `taylor_series` multiplication
+for a truncated product. The earlier interfaces were named `cval` and
+`multiply_truncated`. The series order determines how many coefficients the
+product retains.
+
 A coefficient-bearing polynomial subject is a sized random-access range of
 exactly `degree + 1` coefficients. `p[i]` and iteration follow the dense
 high-to-low storage order `[c_n, ..., c_0]`, while `p.coeff(degree)` provides
@@ -155,6 +168,10 @@ ordinary coefficient access.
 first-order alias `poly::dual<T>`. Coefficients are normalized Taylor
 coefficients, stored high-to-low: `[a_N, ..., a_1, value]`, where
 `a_k = f⁽ᵏ⁾(x) / k!`.
+
+`poly::series_expansion<Order>(p, x)` evaluates `p` at `x + ε` and returns a
+`taylor_series`, preserving the series type through scalar operations and all
+explicit evaluation strategies.
 
 ## Add it to a CMake project
 

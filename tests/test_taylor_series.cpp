@@ -22,6 +22,11 @@ static_assert(std::same_as<typename poly::detail::polynomial_subject_traits_t<
                            poly::detail::truncate_grading<1>>);
 
 namespace {
+template <int Order, typename P, typename X>
+concept can_expand_at = requires(P p, X x) {
+  poly::series_expansion<Order>(p, x);
+};
+
 template <typename A, typename B>
 concept can_add = requires(A a, B b) { a + b; };
 
@@ -30,6 +35,8 @@ concept can_call_at = requires(P p, X x) { p(x); };
 
 template <typename A, typename B>
 concept can_long_divide = requires(A a, B b) { poly::divide(a, b); };
+
+struct unrelated_center {};
 
 using counted = dev::counted_scalar;
 constexpr auto order_21_series = [] {
@@ -40,6 +47,10 @@ constexpr auto order_21_series = [] {
 static_assert(order_21_series.derivative<21>() == 51090942171709440000.0);
 using runtime_quadratic = poly::polynomial_t<double, 2>;
 using static_quadratic = decltype(poly::literal<1.0, 2.0, 3.0>());
+static_assert(can_expand_at<1, runtime_quadratic, double>);
+static_assert(can_expand_at<1, static_quadratic, double>);
+static_assert(!can_expand_at<1, runtime_quadratic, unrelated_center>);
+static_assert(!can_expand_at<1, static_quadratic, unrelated_center>);
 static_assert(can_add<poly::taylor_series<double, 2>,
                       poly::taylor_series<double, 3>>);
 static_assert(std::same_as<decltype(std::declval<poly::taylor_series<double, 2>>() +
@@ -127,6 +138,20 @@ int main() {
     ut::expect(counted::additions == 6);
   };
 
+  ut::test("series_expansion_uses_sparse_seed_recurrence") = [] {
+    auto const p = poly::polynomial_t<counted, 7>{
+        64, 0, -112, 0, 56, 0, -7, 0};
+
+    counted::reset_counts();
+    auto const got = poly::series_expansion<2>(p, counted{2});
+
+    ut::expect(counted::multiplications == 21);
+    ut::expect(counted::additions == 21);
+    ut::expect(got.derivative<0>().value == 5042);
+    ut::expect(got.derivative<1>().value == 20377);
+    ut::expect(got.derivative<2>().value == 68768);
+  };
+
   ut::test("scalar_expressions_return_taylor_series_values") = [] {
     auto const x = poly::dual<double>{1.0, 2.0};
 
@@ -170,4 +195,26 @@ int main() {
     ut::expect(mixed[0] == 1.0);
   };
 
+  ut::test("series_expansion") = [] {
+    auto constexpr cubic = poly::literal<1.0, 0.0, 0.0, 0.0>();
+    auto constexpr expansion = poly::series_expansion<2>(cubic, 3.0);
+    auto constexpr derivatives = expansion.jet();
+
+    static_assert(std::is_same_v<decltype(expansion),
+                                 poly::taylor_series<double, 2> const>);
+    static_assert(std::get<0>(derivatives) == 27.0);
+    static_assert(std::get<1>(derivatives) == 27.0);
+    static_assert(std::get<2>(derivatives) == 18.0);
+  };
+
+  ut::test("series_expansion_lifts_integral_coefficients") = [] {
+    auto constexpr p = poly::literal<1, 2, 3>();
+    auto constexpr expansion = poly::series_expansion<1>(p, 2.0);
+    auto constexpr derivatives = expansion.jet();
+
+    static_assert(std::is_same_v<decltype(expansion),
+                                 poly::taylor_series<double, 1> const>);
+    static_assert(std::get<0>(derivatives) == 11.0);
+    static_assert(std::get<1>(derivatives) == 6.0);
+  };
 }

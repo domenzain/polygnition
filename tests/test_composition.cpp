@@ -76,6 +76,14 @@ static_assert(energy(2)(3) == 28);
 
 static_assert(polygnition::fma(x, y, energy) == x * y + energy);
 
+// Expanding around a symbolic point produces polynomial-valued derivatives.
+constexpr auto expansion = poly::series_expansion<2>(t3, t2);
+static_assert(expansion.coeff(0) == t6);
+static_assert(poly::same_polynomial(expansion.derivative<1>(),
+                                    poly::differentiate(t3)(t2)));
+static_assert(
+    poly::same_polynomial(expansion.derivative<2>(),
+                          poly::differentiate(poly::differentiate(t3))(t2)));
 constexpr poly::dual<line> symbolic_seed{line{0, 1}, line{1, 0}};
 constexpr auto symbolic_jet = t3(symbolic_seed);
 static_assert(symbolic_jet.coeff(0) == t3);
