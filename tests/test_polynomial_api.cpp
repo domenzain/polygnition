@@ -23,6 +23,17 @@ int main() {
     ut::expect(p[0] == 1.);
   };
 
+  ut::test("coefficients_are_indexed_by_degree") = [] {
+    auto p = poly::polynomial_t{2, 5, 7};
+    p.coeff<0>() = 11;
+    auto const &value = p;
+    ut::expect(value.coeff<2>() == 2);
+    ut::expect(value.coeff(1) == 5);
+    ut::expect(value[2] == 11);
+    ut::expect(value.coeff(-1) == 0);
+    ut::expect(value.coeff(3) == 0);
+  };
+
   ut::test("default_construction") = [] {
     ut::expect(std::ranges::all_of(
         poly::polynomial_t<double, 3>{},
