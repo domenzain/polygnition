@@ -8,6 +8,10 @@
 #include <type_traits>
 #include <utility>
 
+#if defined(__FMA__) || defined(__AVX512F__)
+#include <immintrin.h>
+#endif
+
 namespace polygnition {
 namespace detail {
 #if defined(__GNUC__) || defined(__clang__)
@@ -44,6 +48,8 @@ inline constexpr detail::tag_invoke_t tag_invoke{};
 template <typename T>
 concept arithmetic = std::is_arithmetic_v<std::remove_cvref_t<T>>;
 
+template <typename T>
+concept numeric = arithmetic<T> && !std::same_as<std::remove_cvref_t<T>, bool>;
 
 namespace detail {
 template <typename T>
@@ -190,6 +196,236 @@ struct fma_t {
 };
 
 inline constexpr fma_t fma{};
+
+namespace detail {
+template <std::size_t N>
+inline constexpr auto is_power_of_two_v = N != 0 && ((N & (N - 1)) == 0);
+
+#if defined(__AVX512F__)
+inline constexpr auto native_lane_max_bytes = std::size_t{64};
+#elif defined(__AVX__)
+inline constexpr auto native_lane_max_bytes = std::size_t{32};
+#elif defined(__SSE2__) || defined(__ARM_NEON) || defined(__ARM_NEON__) || \
+    defined(__aarch64__)
+inline constexpr auto native_lane_max_bytes = std::size_t{16};
+#else
+inline constexpr auto native_lane_max_bytes = std::size_t{0};
+#endif
+
+template <typename T, std::size_t W>
+inline constexpr auto use_native_lane_storage_v =
+    numeric<T> && W > 1 &&
+    is_power_of_two_v<sizeof(std::remove_cvref_t<T>) * W> &&
+    sizeof(std::remove_cvref_t<T>) * W <= native_lane_max_bytes;
+
+#if defined(__GNUC__) || defined(__clang__)
+template <typename T, std::size_t W>
+struct native_lane_storage {
+  using type __attribute__((vector_size(sizeof(T) * W))) = T;
+};
+#endif
+
+template <typename T, std::size_t W,
+          bool Native =
+#if defined(__GNUC__) || defined(__clang__)
+              use_native_lane_storage_v<T, W>
+#else
+              false
+#endif
+          >
+struct lane_storage {
+  using type = std::array<T, W>;
+};
+
+#if defined(__GNUC__) || defined(__clang__)
+template <typename T, std::size_t W>
+struct lane_storage<T, W, true> {
+  using type = typename native_lane_storage<T, W>::type;
+};
+#endif
+} // namespace detail
+
+template <typename T, std::size_t W>
+  requires(W > 0) && numeric<T>
+struct lanes {
+  using value_type = T;
+  static constexpr auto uses_native_storage =
+#if defined(__GNUC__) || defined(__clang__)
+      detail::use_native_lane_storage_v<T, W>;
+#else
+      false;
+#endif
+  using storage_type = typename detail::lane_storage<T, W>::type;
+  storage_type v{};
+
+  [[nodiscard]] static constexpr auto size() noexcept -> std::size_t { return W; }
+
+  constexpr lanes() noexcept = default;
+
+  constexpr explicit(false) lanes(T scalar) noexcept {
+    if constexpr (uses_native_storage) {
+      for (auto i = std::size_t{}; i < W; ++i) {
+        v[i] = scalar;
+      }
+    } else {
+      v.fill(scalar);
+    }
+  }
+
+  template <typename U>
+    requires(!std::same_as<T, std::remove_cvref_t<U>>) && numeric<U> &&
+            std::convertible_to<U, T>
+  constexpr explicit(false) lanes(lanes<U, W> other) noexcept {
+    for (auto i = std::size_t{}; i < W; ++i) {
+      v[i] = static_cast<T>(other[i]);
+    }
+  }
+
+  constexpr explicit lanes(storage_type raw) noexcept
+    requires uses_native_storage
+      : v(raw) {}
+
+  [[nodiscard]] static constexpr auto load(T const *ptr) noexcept -> lanes {
+    lanes out{};
+    for (auto i = std::size_t{}; i < W; ++i) {
+      out.v[i] = ptr[i];
+    }
+    return out;
+  }
+
+  template <typename U>
+    requires numeric<U> && std::convertible_to<T, U>
+  constexpr void store(U *ptr) const noexcept {
+    for (auto i = std::size_t{}; i < W; ++i) {
+      ptr[i] = static_cast<U>(v[i]);
+    }
+  }
+
+  struct native_lane_reference {
+    storage_type *storage;
+    std::size_t index;
+
+    [[nodiscard]] constexpr operator T() const noexcept {
+      return (*storage)[index];
+    }
+
+    constexpr auto operator=(T value) const noexcept
+        -> native_lane_reference const & {
+      (*storage)[index] = value;
+      return *this;
+    }
+
+    constexpr auto operator=(native_lane_reference other) const noexcept
+        -> native_lane_reference const & {
+      return *this = static_cast<T>(other);
+    }
+  };
+
+  [[nodiscard]] constexpr auto operator[](std::size_t i) const noexcept -> T {
+    return v[i];
+  }
+
+  [[nodiscard]] constexpr decltype(auto) operator[](std::size_t i) noexcept {
+    if constexpr (uses_native_storage) {
+      return native_lane_reference{&v, i};
+    } else {
+      return (v[i]);
+    }
+  }
+
+private:
+  template <typename Fn, typename... Inputs>
+  [[nodiscard]] static constexpr auto apply(Fn const &fn,
+                                          Inputs const &...inputs) noexcept
+      -> lanes {
+    if constexpr (uses_native_storage) {
+      return lanes{fn(inputs...)};
+    } else {
+      return apply_scalar(fn, inputs...);
+    }
+  }
+
+  template <typename Fn, typename... Inputs>
+  [[nodiscard]] static constexpr auto apply_scalar(
+      Fn const &fn, Inputs const &...inputs) noexcept -> lanes {
+    lanes out{};
+    for (auto i = std::size_t{}; i < W; ++i) {
+      out.v[i] = fn(static_cast<T>(inputs[i])...);
+    }
+    return out;
+  }
+
+public:
+  friend constexpr auto operator+(lanes a, lanes b) noexcept -> lanes {
+    return apply([](auto lhs, auto rhs) { return lhs + rhs; }, a.v, b.v);
+  }
+
+  friend constexpr auto operator-(lanes a, lanes b) noexcept -> lanes {
+    return apply([](auto lhs, auto rhs) { return lhs - rhs; }, a.v, b.v);
+  }
+
+  friend constexpr auto operator-(lanes a) noexcept -> lanes {
+    return apply([](auto value) { return -value; }, a.v);
+  }
+
+  friend constexpr auto operator*(lanes a, lanes b) noexcept -> lanes {
+    return apply([](auto lhs, auto rhs) { return lhs * rhs; }, a.v, b.v);
+  }
+
+  friend constexpr auto operator/(lanes a, lanes b) noexcept -> lanes {
+    return apply([](auto lhs, auto rhs) { return lhs / rhs; }, a.v, b.v);
+  }
+
+  [[nodiscard]] friend constexpr auto tag_invoke(fma_t, lanes a, lanes b,
+                                                  lanes c) noexcept -> lanes {
+    if (!std::is_constant_evaluated()) {
+#if defined(__FMA__)
+      if constexpr (uses_native_storage && std::same_as<T, float> && W == 4) {
+        return lanes{std::bit_cast<storage_type>(_mm_fmadd_ps(
+            std::bit_cast<__m128>(a.v), std::bit_cast<__m128>(b.v),
+            std::bit_cast<__m128>(c.v)))};
+      } else if constexpr (uses_native_storage && std::same_as<T, float> &&
+                           W == 8) {
+        return lanes{std::bit_cast<storage_type>(_mm256_fmadd_ps(
+            std::bit_cast<__m256>(a.v), std::bit_cast<__m256>(b.v),
+            std::bit_cast<__m256>(c.v)))};
+      } else if constexpr (uses_native_storage && std::same_as<T, double> &&
+                           W == 2) {
+        return lanes{std::bit_cast<storage_type>(_mm_fmadd_pd(
+            std::bit_cast<__m128d>(a.v), std::bit_cast<__m128d>(b.v),
+            std::bit_cast<__m128d>(c.v)))};
+      } else if constexpr (uses_native_storage && std::same_as<T, double> &&
+                           W == 4) {
+        return lanes{std::bit_cast<storage_type>(_mm256_fmadd_pd(
+            std::bit_cast<__m256d>(a.v), std::bit_cast<__m256d>(b.v),
+            std::bit_cast<__m256d>(c.v)))};
+      }
+#endif
+#if defined(__AVX512F__)
+      if constexpr (uses_native_storage && std::same_as<T, float> && W == 16) {
+        return lanes{std::bit_cast<storage_type>(_mm512_fmadd_ps(
+            std::bit_cast<__m512>(a.v), std::bit_cast<__m512>(b.v),
+            std::bit_cast<__m512>(c.v)))};
+      } else if constexpr (uses_native_storage && std::same_as<T, double> &&
+                           W == 8) {
+        return lanes{std::bit_cast<storage_type>(_mm512_fmadd_pd(
+            std::bit_cast<__m512d>(a.v), std::bit_cast<__m512d>(b.v),
+            std::bit_cast<__m512d>(c.v)))};
+      }
+#endif
+    }
+
+    return apply_scalar(
+        [](T lhs, T rhs, T addend) {
+          return polygnition::fma(lhs, rhs, addend);
+        },
+        a.v, b.v, c.v);
+  }
+};
+
+template <typename T, std::size_t W> struct fma_traits<lanes<T, W>> {
+  static constexpr auto is_fused = fma_is_fused_v<T>;
+};
 
 template <typename T>
 struct split_complex {

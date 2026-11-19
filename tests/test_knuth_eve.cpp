@@ -65,6 +65,8 @@ static_assert(!poly::detail::graded_polynomial_operand<
               knuth_eve_preprocessed_subject>);
 static_assert(
     can_call_preprocessed<poly::knuth_eve_preprocessed_t<double, 5>, double>);
+static_assert(can_call_preprocessed<poly::knuth_eve_preprocessed_t<double, 5>,
+                                    polygnition::lanes<double, 4>>);
 static_assert(!can_call_preprocessed<
               poly::knuth_eve_preprocessed_t<double, 5>,
               unsupported_preprocessed_argument>);

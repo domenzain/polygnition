@@ -133,4 +133,15 @@ int main() {
     ut::expect(std::abs(opaque.imag.value) < 1e-14);
   };
 
+  ut::test("knuth_accepts_integer_lanes") = [] {
+    using lane = polygnition::lanes<int, 2>;
+    constexpr auto p = poly::polynomial_t{1, 2, 3};
+    auto const value = poly::evaluate(
+        poly::knuth, p, polygnition::split_complex<lane>{lane{1}, lane{1}});
+    for (std::size_t i = 0; i < lane::size(); ++i) {
+      ut::expect(value.real[i] == 5);
+      ut::expect(value.imag[i] == 4);
+    }
+  };
+
 }

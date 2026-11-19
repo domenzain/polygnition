@@ -545,4 +545,66 @@ int main() {
     ut::expect(got == expected);
   };
 
+  ut::test("complex_coefficients_evaluate_at_real_lanes") = [] {
+    auto const p = poly::polynomial_t<std::complex<double>, 2>{
+        std::complex<double>{1.0, -0.25}, std::complex<double>{-2.0, 0.5},
+        std::complex<double>{3.0, -0.75}};
+    auto const xs = std::array{-1.0F, -0.25F, 0.5F, 1.25F};
+    auto const x = polygnition::lanes<float, xs.size()>::load(xs.data());
+
+    auto const got = poly::evaluate(poly::horner, p, x);
+
+    static_assert(std::same_as<
+                  decltype(got),
+                  polygnition::split_complex<
+                      polygnition::lanes<double, xs.size()>> const>);
+    for (auto i = std::size_t{}; i < xs.size(); ++i) {
+      auto const expected = poly::evaluate(poly::horner, p, xs[i]);
+      ut::expect(ut::approx(got.real[i], expected.real(), 1e-12));
+      ut::expect(ut::approx(got.imag[i], expected.imag(), 1e-12));
+    }
+  };
+
+  ut::test("dorn_lifts_real_lanes_for_complex_coefficients") = [] {
+    auto const p = poly::polynomial_t<std::complex<double>, 4>{
+        std::complex<double>{1.0, -0.25}, std::complex<double>{-2.0, 0.5},
+        std::complex<double>{3.0, -0.75}, std::complex<double>{4.0, 0.125},
+        std::complex<double>{-5.0, 1.5}};
+    auto const xs = std::array{-1.0F, -0.25F, 0.5F, 1.25F};
+    auto const x = polygnition::lanes<float, xs.size()>::load(xs.data());
+
+    auto const got = poly::evaluate(poly::dorn<2>, p, x);
+
+    static_assert(std::same_as<
+                  decltype(got),
+                  polygnition::split_complex<
+                      polygnition::lanes<double, xs.size()>> const>);
+    for (auto i = std::size_t{}; i < xs.size(); ++i) {
+      auto const expected = poly::evaluate(poly::horner, p, xs[i]);
+      ut::expect(ut::approx(got.real[i], expected.real(), 1e-12));
+      ut::expect(ut::approx(got.imag[i], expected.imag(), 1e-12));
+    }
+  };
+
+  ut::test("estrin_lifts_real_lanes_for_complex_coefficients") = [] {
+    auto const p = poly::polynomial_t<std::complex<double>, 4>{
+        std::complex<double>{1.0, -0.25}, std::complex<double>{-2.0, 0.5},
+        std::complex<double>{3.0, -0.75}, std::complex<double>{4.0, 0.125},
+        std::complex<double>{-5.0, 1.5}};
+    auto const xs = std::array{-1.0F, -0.25F, 0.5F, 1.25F};
+    auto const x = polygnition::lanes<float, xs.size()>::load(xs.data());
+
+    auto const got = poly::evaluate(poly::estrin, p, x);
+
+    static_assert(std::same_as<
+                  decltype(got),
+                  polygnition::split_complex<
+                      polygnition::lanes<double, xs.size()>> const>);
+    for (auto i = std::size_t{}; i < xs.size(); ++i) {
+      auto const expected = poly::evaluate(poly::horner, p, xs[i]);
+      ut::expect(ut::approx(got.real[i], expected.real(), 1e-12));
+      ut::expect(ut::approx(got.imag[i], expected.imag(), 1e-12));
+    }
+  };
+
 }

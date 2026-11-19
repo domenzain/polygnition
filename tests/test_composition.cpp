@@ -154,6 +154,14 @@ int main() {
     static_assert(
         std::same_as<decltype(r),
                      poly::polynomial_t<std::complex<double>, 2> const>);
+    auto const xs = std::array{-0.5F, 0.0F, 0.25F, 0.5F};
+    auto const lanes = polygnition::lanes<float, 4>::load(xs.data());
+    auto const values = r(lanes);
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+      auto const expected = p(q(xs[i]));
+      ut::expect(ut::approx(values.real[i], expected.real(), 1e-12));
+      ut::expect(ut::approx(values.imag[i], expected.imag(), 1e-12));
+    }
     auto const jet = p(poly::dual<float>{1.0F, 0.5F});
     static_assert(
         std::same_as<decltype(jet), poly::dual<std::complex<double>> const>);

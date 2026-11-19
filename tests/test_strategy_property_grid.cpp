@@ -74,9 +74,31 @@ void check_complex_knuth_grid(P const &p) {
 using runtime_quartic = poly::polynomial_t<double, 4>;
 using runtime_quadratic = poly::polynomial_t<double, 2>;
 
+static_assert(poly::detail::coefficient_liftable_to<
+              polygnition::split_complex<polygnition::lanes<double, 4>>,
+              std::complex<float>>);
+static_assert(poly::detail::coefficient_liftable_to<
+              polygnition::split_complex<polygnition::lanes<double, 4>>,
+              float>);
 static_assert(!poly::detail::coefficient_liftable_to<
               double, std::complex<double>>);
 
+constexpr auto lifted_complex_lane = poly::detail::lift_coefficient<
+    polygnition::split_complex<polygnition::lanes<double, 4>>>(
+    std::complex<float>{1.5F, -0.25F});
+static_assert(lifted_complex_lane.real[0] == 1.5);
+static_assert(lifted_complex_lane.imag[3] == -0.25);
+
+[[nodiscard]] consteval auto split_lane_magnitude_bound_round_trips() -> bool {
+  constexpr auto real = std::array{1.0, -4.0, 2.0};
+  constexpr auto imag = std::array{0.5, 3.0, -8.0};
+  auto const z = polygnition::split_complex<polygnition::lanes<double, 3>>{
+      polygnition::lanes<double, 3>::load(real.data()),
+      polygnition::lanes<double, 3>::load(imag.data())};
+  return poly::magnitude_bound<double>(z) == 12.0;
+}
+
+static_assert(split_lane_magnitude_bound_round_trips());
 
 static_assert(poly::detail::has_evaluation_scheme<poly::algorithm::compensated_t>);
 static_assert(requires(runtime_quartic p) {

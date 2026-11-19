@@ -455,6 +455,12 @@ inline constexpr bool motzkin_polynomial_is_preprocessable_v =
 
 template <typename T> concept executable_algorithm = true;
 
+template <typename> struct is_lanes : std::false_type {};
+template <typename T, std::size_t W>
+struct is_lanes<lanes<T, W>> : std::true_type {};
+template <typename T>
+inline constexpr bool is_lanes_v = is_lanes<std::remove_cvref_t<T>>::value;
+
 enum class complex_structure : unsigned {
   real,
   std_complex,
@@ -468,7 +474,15 @@ template <typename T> struct value_shape {
   static constexpr auto complex = complex_structure::real;
 };
 
+template <typename T, std::size_t W> struct value_shape<lanes<T, W>> {
+  using type = lanes<T, W>;
+  using scalar_type = T;
+  static constexpr auto lane_count = W;
+  static constexpr auto complex = complex_structure::real;
+};
+
 template <simd_like T>
+  requires(!is_lanes_v<T>)
 struct value_shape<T> {
   using type = std::remove_cvref_t<T>;
   using scalar_type = typename type::value_type;
@@ -544,7 +558,13 @@ using value_component_storage_t =
 
 } // namespace detail
 
+template <typename Old, std::size_t W, typename Scalar>
+struct rebind_value_storage_like<lanes<Old, W>, Scalar> {
+  using type = lanes<Scalar, W>;
+};
+
 template <simd_like Like, typename Scalar>
+  requires(!detail::is_lanes_v<Like>)
 struct rebind_value_storage_like<Like, Scalar> {
   // User SIMD wrappers are not structurally rebindable unless they opt into a
   // dedicated specialization.  Preserve the wrapper instead of collapsing the
@@ -612,10 +632,27 @@ template <typename A, typename B>
 using joined_value_shape_t = typename joined_value_shape<
     std::remove_cvref_t<A>, std::remove_cvref_t<B>>::type;
 
+template <typename Scalar, std::size_t LaneCount>
+struct lane_count_storage {
+  using type = lanes<Scalar, LaneCount>;
+};
+
+template <typename Scalar>
+struct lane_count_storage<Scalar, 1> {
+  using type = Scalar;
+};
+
+template <typename Scalar, std::size_t LaneCount>
+using lane_count_storage_t =
+    typename lane_count_storage<Scalar, LaneCount>::type;
+
 template <complex_structure Structure, typename Scalar, std::size_t LaneCount,
           typename LaneSource = void>
 struct compose_value_shape {
-  using type = rebind_value_storage_like_t<LaneSource, Scalar>;
+  using type = std::conditional_t<
+      std::same_as<LaneSource, void>,
+      lane_count_storage_t<Scalar, LaneCount>,
+      rebind_value_storage_like_t<LaneSource, Scalar>>;
 };
 
 template <complex_structure Structure, std::size_t LaneCount>
@@ -632,7 +669,10 @@ struct compose_value_shape<complex_structure::std_complex, Scalar, LaneCount,
 template <typename Scalar, std::size_t LaneCount, typename LaneSource>
 struct compose_value_shape<complex_structure::split_complex, Scalar, LaneCount,
                            LaneSource> {
-  using component = rebind_value_storage_like_t<LaneSource, Scalar>;
+  using component = std::conditional_t<
+      std::same_as<LaneSource, void>,
+      lane_count_storage_t<Scalar, LaneCount>,
+      rebind_value_storage_like_t<LaneSource, Scalar>>;
   using type = split_complex<component>;
 };
 

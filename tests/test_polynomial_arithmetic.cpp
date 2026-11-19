@@ -117,7 +117,10 @@ struct no_common_scalar {};
 
 using runtime_linear = poly::polynomial_t<double, 1>;
 using complex_linear = poly::polynomial_t<std::complex<double>, 1>;
+using lane_linear = poly::polynomial_t<polygnition::lanes<double, 4>, 1>;
 using static_linear = decltype(poly::literal<1.0, 2.0>());
+static_assert(polygnition::ring_ops<polygnition::lanes<double, 4>>);
+static_assert(!polygnition::closed_ring<polygnition::lanes<double, 4>>);
 static_assert(scalar_addable<runtime_linear, double>);
 static_assert(scalar_subtractable<runtime_linear, double>);
 static_assert(scalar_multipliable<runtime_linear, double>);
@@ -128,6 +131,10 @@ static_assert(scalar_addable<complex_linear, double>);
 static_assert(std::same_as<decltype(std::declval<complex_linear>() +
                                     std::declval<runtime_linear>()),
                            complex_linear>);
+static_assert(scalar_addable<lane_linear, double>);
+static_assert(std::same_as<decltype(std::declval<lane_linear>() +
+                                    std::declval<runtime_linear>()),
+                           lane_linear>);
 static_assert(!scalar_addable<runtime_linear, no_common_scalar>);
 static_assert(!scalar_subtractable<runtime_linear, no_common_scalar>);
 static_assert(!scalar_multipliable<runtime_linear, no_common_scalar>);
@@ -143,6 +150,9 @@ static_assert(
     polynomial_negatable<poly::polynomial_t<additive_group_coefficient, 1>>);
 static_assert(
     polynomial_trimmable<poly::polynomial_t<additive_group_coefficient, 1>>);
+static_assert(!polynomial_divisible<
+              poly::polynomial_t<polygnition::lanes<double, 4>, 1>,
+              poly::polynomial_t<polygnition::lanes<double, 4>, 1>>);
 constexpr auto additive_static = poly::static_poly<
     poly::polynomial_t<additive_group_coefficient, 2>{
         additive_group_coefficient{}, additive_group_coefficient{},
