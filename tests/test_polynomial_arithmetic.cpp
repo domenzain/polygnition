@@ -10,6 +10,48 @@
 namespace poly = polygnition::polynomial;
 namespace ut = boost::ut;
 
+template <typename P, typename S>
+concept scalar_addable = requires(P p, S s) {
+  p + s;
+  s + p;
+};
+
+struct minimal_ring {
+  int value{};
+
+  friend constexpr auto operator==(minimal_ring, minimal_ring)
+      -> bool = default;
+
+  friend constexpr auto operator+(minimal_ring lhs, minimal_ring rhs)
+      -> minimal_ring {
+    return {lhs.value + rhs.value};
+  }
+
+  friend constexpr auto operator-(minimal_ring lhs, minimal_ring rhs)
+      -> minimal_ring {
+    return {lhs.value - rhs.value};
+  }
+
+  friend constexpr auto operator-(minimal_ring value) -> minimal_ring {
+    return {-value.value};
+  }
+
+  friend constexpr auto operator*(minimal_ring lhs, minimal_ring rhs)
+      -> minimal_ring {
+    return {lhs.value * rhs.value};
+  }
+};
+
+
+struct no_common_scalar {};
+
+using runtime_linear = poly::polynomial_t<double, 1>;
+using static_linear = decltype(poly::literal<1.0, 2.0>());
+static_assert(scalar_addable<runtime_linear, double>);
+static_assert(scalar_addable<static_linear, double>);
+static_assert(!scalar_addable<runtime_linear, no_common_scalar>);
+static_assert(!scalar_addable<static_linear, no_common_scalar>);
+static_assert(scalar_addable<poly::polynomial_t<minimal_ring, 1>, minimal_ring>);
 auto check_common_effective_degree_coefficient_types(auto check) -> void {
   check(1.0F);
   check(1.0);
@@ -136,7 +178,36 @@ int main() {
     ut::expect(h == poly::polynomial_t{1., 2., 7.});
   };
 
+  ut::test("scalar_lifts_to_constant_polynomial") = [] {
+    // given a degree-2 polynomial and a scalar
+    auto const f = poly::polynomial_t{1., 2., 3.};
 
+    // when adding and multiplying by a scalar
+    auto const sum = f + 5.0;
+
+    // then the scalar acts as a constant polynomial
+    ut::expect(sum == poly::polynomial_t{1., 2., 8.});
+  };
+
+  ut::test("static_scalar_closure_uses_type_level_constant") = [] {
+    auto constexpr sum = poly::literal<1.0, 2.0>() + poly::constant<3.0>;
+    static_assert(std::is_same_v<decltype(sum),
+                                 decltype(poly::literal<1.0, 5.0>()) const>);
+    static_assert(sum == poly::literal<1.0, 5.0>());
+    auto constexpr constant_sum = poly::constant<1.0> + poly::constant<2.0>;
+
+    static_assert(std::is_same_v<decltype(constant_sum),
+                                 decltype(poly::literal<3.0>()) const>);
+
+  };
+
+  ut::test("runtime_polynomial_accepts_type_level_constant") = [] {
+    auto const p = poly::polynomial_t{1.0, 2.0};
+    auto const sum = p + poly::constant<3.0>;
+    static_assert(
+        std::is_same_v<decltype(sum), poly::polynomial_t<double, 1> const>);
+    ut::expect(sum == poly::polynomial_t{1.0, 5.0});
+  };
 
   ut::test("degree_zero_zero_polynomial_adds_without_normalization") = [] {
     auto const zero = poly::polynomial_t{0.0};
