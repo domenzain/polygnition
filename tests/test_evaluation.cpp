@@ -311,7 +311,7 @@ int main() {
     constexpr auto p = poly::literal<1.0, 2.0, 3.0, 4.0, 5.0>();
     auto const x = 1.25;
     auto const expected = poly::evaluate(poly::horner, p, x);
-    auto const got = poly::evaluate(poly::motzkin, p, x);
+    auto const got = p(x);
     ut::expect(ut::approx(got, expected, 1e-12));
   };
 
@@ -383,6 +383,24 @@ int main() {
     static_assert(got == expected);
     static_assert(got.derivative<0>() == 23.0);
     static_assert(got.derivative<1>() == 38.0);
+  };
+
+  ut::test("automatic_mid_degree_matches_horner_value") = [] {
+    constexpr auto p = poly::literal<1.0, -2.0, 3.0, -4.0, 5.0, -6.0, 7.0,
+                                     -8.0, 9.0, -10.0, 11.0, -12.0, 13.0,
+                                     -14.0, 15.0, -16.0, 17.0>();
+    auto const x = -0.71875;
+    auto const got = p(x);
+    ut::expect(ut::approx(got, poly::evaluate(poly::horner, p, x), 1e-12));
+  };
+
+  ut::test("automatic_high_degree_matches_horner_value") = [] {
+    constexpr auto p = poly::literal<1.0, -2.0, 3.0, -4.0, 5.0, -6.0, 7.0,
+                                     -8.0, 9.0, -10.0, 11.0, -12.0, 13.0,
+                                     -14.0, 15.0, -16.0, 17.0, -18.0, 19.0>();
+    auto const x = 0.8125;
+    auto const got = p(x);
+    ut::expect(ut::approx(got, poly::evaluate(poly::horner, p, x), 1e-12));
   };
 
   ut::test("knuth_iota_double_complex") = [] {
@@ -605,6 +623,13 @@ int main() {
       ut::expect(ut::approx(got.real[i], expected.real(), 1e-12));
       ut::expect(ut::approx(got.imag[i], expected.imag(), 1e-12));
     }
+  };
+
+  ut::test("static split coefficients can select without equality") = [] {
+    using split = polygnition::split_complex<double>;
+    constexpr poly::polynomial_t<split, 1> p{split{2,3}, split{4,5}};
+    constexpr auto value = poly::evaluate(poly::automatic, poly::static_poly<p>{}, 2.);
+    static_assert(value.real == 8 && value.imag == 11);
   };
 
 }

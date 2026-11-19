@@ -235,15 +235,13 @@ evaluate_knuth_eve_as(knuth_eve_preprocessed_t<T, N> const &pre,
 }
 } // namespace detail
 
-namespace detail {
-template <typename T, int N> struct native_algorithm<knuth_eve_preprocessed_t<T, N>> { static constexpr auto value = knuth_eve; };
-}
-
 template <typename T, int N>
 struct polynomial_subject_traits<knuth_eve_preprocessed_t<T, N>>
     : polynomial_subject_defaults<T, N,
                                   storage_category::runtime,
                                   subject_kind::preprocessed_evaluatable> {
+  static constexpr auto native_strategy =
+      algorithm_choice{strategy_category::knuth_eve, 0};
 };
 
 namespace detail {

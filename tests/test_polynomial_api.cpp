@@ -37,6 +37,21 @@ static_assert(poly::literal<1.0, 2.0, 3.0>().coeff<0>() == 3.0);
 static_assert(poly::literal<1.0, 2.0, 3.0>().coeff(1) == 2.0);
 static_assert(poly::literal<1.0, 2.0, 3.0>().coeff(3) == 0.0);
 static_assert(poly::literal<1.0, 2.0, 3.0>().coeff(99) == 0.0);
+static_assert(std::is_same_v<poly::selected_algorithm_t<
+                                 poly::polynomial_t<double, 2>, double>,
+                             poly::algorithm::horner_t>);
+static_assert(std::is_same_v<
+              poly::selected_algorithm_t<
+                  decltype(poly::literal<1.0, 2.0, 3.0, 4.0, 5.0>()), double>,
+              poly::algorithm::motzkin_t>);
+static_assert(
+    std::is_same_v<poly::selected_algorithm_t<
+                       poly::polynomial_t<double, 2>, std::complex<double>>,
+                   poly::algorithm::horner_t>);
+static_assert(
+    std::is_same_v<
+        poly::selected_algorithm_t<poly::polynomial_t<int, 64>, int>,
+        poly::algorithm::horner_t>);
 static_assert(poly::literal<0.0>().degree == 0);
 static_assert(poly::degree(poly::literal<1.0, 2.0, 3.0>()) == 2);
 
@@ -76,9 +91,17 @@ using incompatible_multivariate_t =
     poly::polynomial_t<incompatible_callable, 2>;
 
 template <typename P, typename... Vars>
+concept has_selected_algorithm = requires {
+  typename poly::selected_algorithm_t<P, Vars...>;
+};
+
+template <typename P, typename... Vars>
 concept can_call_polynomial = requires(P const &p, Vars... vars) {
   p(vars...);
 };
+
+template <typename P, typename... Vars>
+concept can_call_automatic = poly::automatically_evaluatable<P, Vars...>;
 
 template <typename Algorithm, typename P, typename... Vars>
 concept can_call_explicit = poly::evaluatable<Algorithm, P, Vars...>;
@@ -88,10 +111,20 @@ concept can_preprocess_motzkin = requires(P const &p) {
   poly::preprocess_motzkin(p);
 };
 
+static_assert(!has_selected_algorithm<scalar_quadratic_t, double, double>);
+static_assert(!has_selected_algorithm<scalar_quadratic_t, unsupported_argument>);
+static_assert(!has_selected_algorithm<multiply_only_polynomial_t,
+                                      multiply_only_argument>);
 static_assert(can_call_polynomial<scalar_quadratic_t, double>);
 static_assert(can_call_polynomial<static_quadratic_t, double>);
 static_assert(!can_call_polynomial<scalar_quadratic_t, unsupported_argument>);
 static_assert(!can_call_polynomial<static_quadratic_t, unsupported_argument>);
+static_assert(!can_call_automatic<scalar_quadratic_t, double, double>);
+static_assert(!can_call_automatic<scalar_quadratic_t, unsupported_argument>);
+static_assert(!has_selected_algorithm<incompatible_multivariate_t, double,
+                                      double>);
+static_assert(can_call_automatic<multivariate_quadratic_t, double, double>);
+static_assert(!can_call_automatic<incompatible_multivariate_t, double, double>);
 static_assert(can_call_explicit<poly::algorithm::horner_t, scalar_quadratic_t,
                                 double>);
 static_assert(!can_call_explicit<poly::algorithm::horner_t, scalar_quadratic_t,

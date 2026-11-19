@@ -39,8 +39,10 @@ polygnition_add_test(test_readme_examples)
 polygnition_add_test(test_knuth_eve)
 polygnition_add_test(test_knuth_domains)
 polygnition_add_test(test_accuracy_contracts)
+polygnition_add_test(test_algorithm_selection)
 polygnition_add_test(test_taylor_series)
 polygnition_add_test(test_composition)
+polygnition_add_test(test_header_inclusion)
 polygnition_add_test(test_strategy_property_grid)
 
 polygnition_add_test(test_header_split

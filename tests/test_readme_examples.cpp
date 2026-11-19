@@ -67,6 +67,48 @@ int main() {
     ut::expect(std::isfinite(response.magnitude_db));
   };
 
+  ut::test("readme_error_bound_examples") = [] {
+    constexpr auto residual = poly::literal<1.0, -3.0, 3.0, -1.0>();
+    auto const horner_residual_error =
+        poly::error_bound(poly::horner, residual, 1.01);
+    auto const compensated_residual_error =
+        poly::error_bound(poly::compensated, residual, 1.01);
+
+    constexpr auto tone_curve = poly::literal<0.0125, -0.08, 0.21, -0.19,
+                                              0.92, 0.04>();
+    auto const estrin_tone_error =
+        poly::error_bound(poly::estrin, tone_curve, 1.0);
+    auto const dorn_tone_error =
+        poly::error_bound(poly::dorn<2>, tone_curve, 1.0);
+
+    constexpr auto radial_scale = poly::literal<0.001621, -0.009271, 0.026731,
+                                                -0.041442, 1.0>();
+    auto const selected_scale_error =
+        poly::error_bound(poly::automatic, radial_scale, 1.0);
+    auto const motzkin_scale_error =
+        poly::error_bound(poly::motzkin, radial_scale, 1.0);
+
+    constexpr auto b = poly::literal<0.206572083826147, 0.413144167652294,
+                                     0.206572083826147>();
+    auto const numerator_error = poly::error_bound(poly::knuth, b, 1.0);
+
+    using line_t = poly::polynomial_t<double, 1>;
+    constexpr auto saddle =
+        poly::polynomial_t<line_t, 1>{line_t{0.25, -0.5},
+                                      line_t{1.5, 2.0}};
+    auto const saddle_error =
+        poly::error_bound(poly::multivariate_horner, saddle, 1.0, 1.0);
+
+    ut::expect(horner_residual_error > 0.0);
+    ut::expect(compensated_residual_error > 0.0);
+    ut::expect(estrin_tone_error > 0.0);
+    ut::expect(dorn_tone_error > 0.0);
+    ut::expect(selected_scale_error > 0.0);
+    ut::expect(motzkin_scale_error > 0.0);
+    ut::expect(numerator_error > 0.0);
+    ut::expect(saddle_error > 0.0);
+  };
+
   ut::test("readme_knuth_eve") = [] {
     constexpr auto p =
         poly::literal<2.0, 3.0, 4.0, -7.0, -70.0, -29.0>();

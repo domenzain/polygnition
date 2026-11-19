@@ -53,6 +53,7 @@ void check_real_scheme_grid(P const &p, std::span<double const> xs) {
   check_real_strategy(poly::horner, p, xs, 4.0e-16);
   check_real_strategy(poly::estrin, p, xs, 8.0e-16);
   check_real_strategy(poly::dorn<2>, p, xs, 8.0e-16);
+  check_real_strategy(poly::automatic, p, xs, 8.0e-16);
   check_real_strategy(poly::compensated, p, xs, 4.0e-16);
 }
 
@@ -117,6 +118,22 @@ int main() {
                                0.015625, -0.0078125, 0.00390625, -0.001953125,
                                0.0009765625, -0.00048828125, 0.000244140625},
                            xs);
+  };
+
+  ut::test("preprocessed_subjects_match_their_source_polynomial") = [] {
+    constexpr auto quartic = poly::literal<1.0, 2.0, 3.0, 4.0, 5.0>();
+    constexpr auto motzkin_pre = poly::preprocess_motzkin(quartic);
+    constexpr auto eve_source = poly::literal<2.0, 3.0, 4.0, -7.0, -70.0, -29.0>();
+    constexpr auto eve_pre = poly::preprocess_knuth_eve(eve_source,
+                                                        std::array{5.0, -7.0});
+    for (auto const x : std::array{-0.5, 0.25, 1.0}) {
+      ut::expect(ut::approx(poly::evaluate(poly::automatic, motzkin_pre, x),
+                            poly::evaluate(poly::horner, quartic, x), 1e-12));
+      ut::expect(ut::approx(poly::evaluate(poly::automatic, eve_pre, x),
+                            poly::evaluate(poly::horner, eve_source, x), 1e-12));
+      ut::expect(poly::error_bound(poly::automatic, motzkin_pre, 1.0) > 0.0);
+      ut::expect(poly::error_bound(poly::automatic, eve_pre, 1.0) > 0.0);
+    }
   };
 
   ut::test("complex_knuth_grid_matches_long_double_reference") = [] {

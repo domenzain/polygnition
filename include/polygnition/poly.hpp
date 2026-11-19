@@ -19,6 +19,8 @@ template <typename Bound, typename T>
   return detail::magnitude_bound<Bound>(value);
 }
 
+namespace detail { struct automatic_selector {}; }
+
 namespace algorithm {
 struct horner_t {};
 struct knuth_t {};
@@ -28,6 +30,7 @@ struct multivariate_horner_t {};
 struct estrin_t {};
 struct compensated_t {};
 struct knuth_eve_t {};
+
 template <int K> struct dorn_t {
   static_assert(K > 1, "Dorn decomposition needs at least two residue classes");
   static constexpr int stride = K;
@@ -42,7 +45,9 @@ inline constexpr algorithm::multivariate_horner_t multivariate_horner{};
 inline constexpr algorithm::estrin_t estrin{};
 inline constexpr algorithm::compensated_t compensated{};
 inline constexpr algorithm::knuth_eve_t knuth_eve{};
+
 template <int K> inline constexpr algorithm::dorn_t<K> dorn{};
+inline constexpr detail::automatic_selector automatic{};
 
 template <typename T> struct polynomial_subject_traits;
 template <typename T>
@@ -79,26 +84,17 @@ template <typename... T>
   requires common_with_all<T...>
 using common_with_all_t = std::common_type_t<std::remove_cvref_t<T>...>;
 
-template <typename P> struct native_algorithm { static constexpr auto value = horner; };
-}
+} // namespace detail
 
 struct evaluate_t {
-  template <typename P, typename X, typename Y, typename... Rest>
-    requires requires(evaluate_t const &self, P const &p, X const &x, Y const &y, Rest const &...rest) {
-      polygnition::tag_invoke(self, multivariate_horner, p, x, y, rest...);
-    }
-  [[nodiscard]] constexpr auto operator()(P const &p, X const &x, Y const &y, Rest const &...rest) const {
-    return polygnition::tag_invoke(*this, multivariate_horner, p, x, y, rest...);
-  }
-
   template <typename P, typename... Vars>
     requires requires(evaluate_t const &self, P const &p, Vars &&...vars) {
-      polygnition::tag_invoke(self, detail::native_algorithm<std::remove_cvref_t<P>>::value, p,
+      polygnition::tag_invoke(self, automatic, p,
                               std::forward<Vars>(vars)...);
     }
   [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
   operator()(P const &p, Vars &&...vars) const {
-    return polygnition::tag_invoke(*this, detail::native_algorithm<std::remove_cvref_t<P>>::value, p,
+    return polygnition::tag_invoke(*this, automatic, p,
                                    std::forward<Vars>(vars)...);
   }
 
@@ -132,12 +128,12 @@ struct error_bound_t {
   template <typename P, typename... Bounds>
     requires requires(error_bound_t const &self, P const &p,
                       Bounds &&...bounds) {
-      polygnition::tag_invoke(self, detail::native_algorithm<std::remove_cvref_t<P>>::value, p,
+      polygnition::tag_invoke(self, automatic, p,
                               std::forward<Bounds>(bounds)...);
     }
   [[nodiscard]] constexpr auto operator()(P const &p,
                                           Bounds &&...bounds) const {
-    return polygnition::tag_invoke(*this, detail::native_algorithm<std::remove_cvref_t<P>>::value, p,
+    return polygnition::tag_invoke(*this, automatic, p,
                                    std::forward<Bounds>(bounds)...);
   }
 
@@ -157,11 +153,14 @@ struct error_bound_t {
 inline constexpr error_bound_t error_bound{};
 
 // A distinct empty base per tag preserves dense layout for nested polynomials.
+// The explicit object parameter supplies the actual evaluation subject.
 template <typename Tag> struct evaluatable_interface {
   template <typename Self, typename... Vars>
-    requires automatically_evaluatable<Self, Vars...>
-  [[nodiscard]] constexpr auto operator()(this Self const &self, Vars const &...x) {
-    return evaluate(self, x...);
+    requires evaluatable<detail::automatic_selector, std::remove_cvref_t<Self>,
+                         Vars...>
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+  operator()(this Self const &self, Vars &&...x) {
+    return evaluate(automatic, self, std::forward<Vars>(x)...);
   }
 };
 
@@ -261,6 +260,25 @@ enum class subject_kind : unsigned {
   preprocessed_evaluatable,
 };
 
+enum class strategy_category : unsigned {
+  horner,
+  knuth,
+  motzkin,
+  multivariate_horner,
+  estrin,
+  compensated,
+  knuth_eve,
+  dorn,
+};
+
+struct algorithm_choice {
+  strategy_category strategy{};
+  int stride{};
+
+  friend constexpr auto operator==(algorithm_choice, algorithm_choice)
+      -> bool = default;
+};
+
 struct extend_grading {
   static constexpr int priority = 0;
 };
@@ -287,13 +305,15 @@ struct polynomial_subject_defaults {
   using grading = extend_grading;
 
   static constexpr auto kind = Kind;
+  static constexpr auto native_strategy =
+      algorithm_choice{strategy_category::horner, 0};
 };
 
 } // namespace detail
 
-using detail::extend_grading,
+using detail::algorithm_choice, detail::extend_grading,
     detail::polynomial_subject_defaults, detail::storage_category,
-    detail::subject_kind, detail::truncate_grading;
+    detail::strategy_category, detail::subject_kind, detail::truncate_grading;
 
 template <typename T, int N>
 struct polynomial_subject_traits<polynomial_t<T, N>>
@@ -366,6 +386,16 @@ template <typename T>
   return polynomial_subject_traits_t<T>::static_polynomial();
 }
 
+template <typename T> struct materialized_value {
+  using type = T;
+};
+template <polynomial_t P> struct materialized_value<static_poly<P>> {
+  using type = typename static_poly<P>::polynomial_type;
+};
+template <typename T>
+using materialized_value_t =
+    typename materialized_value<std::remove_cvref_t<T>>::type;
+
 template <typename T> struct dense_polynomial_value : std::false_type {};
 template <typename T, int N>
 struct dense_polynomial_value<polynomial_t<T, N>> : std::true_type {};
@@ -405,6 +435,13 @@ template <auto Kernel, typename... Ops>
 
 template <typename T>
 concept graded_polynomial_operand = coefficient_polynomial_subject<T>;
+
+template <typename T>
+concept selectable_univariate_subject =
+    polynomial_subject<T> && requires {
+      { polynomial_subject_traits_t<T>::native_strategy } ->
+          std::convertible_to<algorithm_choice>;
+    };
 
 template <typename P>
 using polynomial_coefficient_t =
@@ -453,8 +490,11 @@ template <typename P>
 inline constexpr bool motzkin_polynomial_is_preprocessable_v =
     motzkin_polynomial_is_preprocessable<P>();
 
-template <typename T> concept executable_algorithm = true;
+template <typename T>
+concept algorithm_selector = std::same_as<std::remove_cvref_t<T>, detail::automatic_selector>;
 
+template <typename T>
+concept executable_algorithm = !algorithm_selector<T>;
 template <typename> struct is_lanes : std::false_type {};
 template <typename T, std::size_t W>
 struct is_lanes<lanes<T, W>> : std::true_type {};
@@ -864,11 +904,24 @@ concept supports_selected_multivariate_evaluation =
                  &coefficients,
              Var const &x) { evaluate(horner, coefficients, x); };
 
-using configured_coefficient_selector = algorithm::horner_t;
+using configured_coefficient_selector =
+    detail::automatic_selector;
 template <typename P, typename Var, typename... Remaining>
 concept supports_multivariate_evaluation =
     supports_selected_multivariate_evaluation<
         configured_coefficient_selector, P, Var, Remaining...>;
+template <typename Selector, typename P, typename Var,
+          typename... Remaining>
+concept selectable_evaluation_shape_for =
+    (sizeof...(Remaining) == 0 && selectable_univariate_subject<P>) ||
+    (coefficient_polynomial_subject<P> &&
+     supports_selected_multivariate_evaluation<Selector, P, Var,
+                                               Remaining...>);
+
+template <typename P, typename Var, typename... Remaining>
+concept selectable_evaluation_shape =
+    selectable_evaluation_shape_for<configured_coefficient_selector, P, Var,
+                                    Remaining...>;
 template <typename P, typename Var>
 concept horner_evaluable_at = coefficient_polynomial_subject<P> &&
                               requires { typename eval_result_t<P, Var>; };
@@ -1361,6 +1414,12 @@ template <typename Return, typename P, typename Var>
 template <typename Return, typename P, typename Var>
 concept estrin_evaluable_as = estrin_evaluable_as_impl<Return, P, Var>();
 
+} // namespace detail
+} // namespace polygnition::polynomial
+#include "polygnition/detail/selection.hpp"
+namespace polygnition::polynomial {
+namespace detail {
+
 // Binary powering by squaring and multiplying, TAOCP vol. 2, §4.6.3 (p. 461).
 template <int Exponent, typename Var>
   requires(Exponent > 0)
@@ -1691,15 +1750,13 @@ struct motzkin_preprocessed_t
   T beta3{};
 };
 
-namespace detail {
-template <typename T> struct native_algorithm<motzkin_preprocessed_t<T>> { static constexpr auto value = motzkin; };
-}
-
 template <typename T>
 struct polynomial_subject_traits<motzkin_preprocessed_t<T>>
     : polynomial_subject_defaults<T, 4,
                                   storage_category::runtime,
                                   subject_kind::preprocessed_evaluatable> {
+  static constexpr auto native_strategy =
+      algorithm_choice{strategy_category::motzkin, 0};
 };
 
 namespace detail {
@@ -2657,14 +2714,14 @@ template <typename Algorithm, typename P, typename X>
 
 template <typename P, typename X, typename... Remaining>
   requires requires(P const &p, X const &xmax, Remaining const &...remaining) {
-    detail::multivariate_error_bound(horner, p, xmax,
+    detail::multivariate_error_bound(automatic, p, xmax,
                                     remaining...);
   }
 [[nodiscard]] constexpr auto tag_invoke(error_bound_t,
                                         algorithm::multivariate_horner_t,
                                         P const &p, X const &xmax,
                                         Remaining const &...remaining) {
-  return detail::multivariate_error_bound(horner, p, xmax,
+  return detail::multivariate_error_bound(automatic, p, xmax,
                                           remaining...);
 }
 
@@ -2684,9 +2741,95 @@ template <typename P, typename Var, typename... Remaining>
 [[nodiscard]] constexpr auto
 tag_invoke(evaluate_t, algorithm::multivariate_horner_t, P const &p, Var &&x,
            Remaining &&...remaining) {
-  return detail::evaluate_multivariate(horner, p, x,
+  return detail::evaluate_multivariate(automatic, p, x,
                                        remaining...);
 }
+
+} // namespace polygnition::polynomial
+
+namespace polygnition::polynomial {
+namespace detail {
+template <typename Selector, typename P, typename Var, typename... Remaining>
+concept selectable_evaluation_arguments_for =
+    selectable_evaluation_shape_for<Selector, P, Var, Remaining...> &&
+    (sizeof...(Remaining) > 0 ||
+     (coefficient_polynomial_subject<P> && horner_evaluable_at<P, Var>) ||
+     (!coefficient_polynomial_subject<P> &&
+      requires { typename selection_eval_result_t<P, Var>; }));
+
+template <typename P, typename Var>
+[[nodiscard]] consteval auto selected_scalar_choice() {
+    return semantic_choice<P, Var>();
+}
+template <typename P, typename Var, typename... Remaining>
+  requires selectable_evaluation_arguments_for<detail::automatic_selector, P, Var,
+                                               Remaining...> &&
+           (sizeof...(Remaining) > 0 || selected_scalar_choice<P, Var>().has_value())
+[[nodiscard]] consteval auto select_algorithm() {
+  if constexpr (sizeof...(Remaining) > 0)
+    return automatic;
+  else
+    return strategy_constant<*selected_scalar_choice<P, Var>()>();
+}
+} // namespace detail
+
+template <typename P, typename... Vars>
+using selected_algorithm_t = decltype(detail::select_algorithm<P, Vars...>());
+
+template <typename P, typename Bound,
+          typename... Bounds>
+  requires(sizeof...(Bounds) > 0) &&
+          requires(P const &p, Bound const &bound,
+                   Bounds const &...bounds) {
+            detail::multivariate_error_bound(automatic, p, bound,
+                                             bounds...);
+          }
+[[nodiscard]] constexpr auto
+tag_invoke(error_bound_t, detail::automatic_selector, P const &p,
+           Bound const &bound, Bounds const &...bounds) {
+  return detail::multivariate_error_bound(automatic, p, bound, bounds...);
+}
+
+template <typename P, typename Bound>
+  requires detail::selectable_evaluation_arguments_for<
+               detail::automatic_selector, P, Bound> &&
+           requires(P const &p, Bound const &bound) {
+             error_bound(detail::select_algorithm<P, Bound>(), p,
+                         bound);
+           }
+[[nodiscard]] constexpr auto
+tag_invoke(error_bound_t, detail::automatic_selector, P const &p,
+           Bound const &bound) {
+  return error_bound(detail::select_algorithm<P, Bound>(), p,
+                     bound);
+}
+
+template <typename P, typename Var,
+          typename... Remaining>
+  requires(sizeof...(Remaining) > 0) &&
+          detail::supports_selected_multivariate_evaluation<
+              detail::automatic_selector, P, std::remove_cvref_t<Var>,
+              std::remove_cvref_t<Remaining>...>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+tag_invoke(evaluate_t, detail::automatic_selector, P const &p, Var &&x,
+           Remaining &&...remaining) {
+  return detail::evaluate_multivariate(automatic, p, x, remaining...);
+}
+
+template <typename P, typename Var>
+  requires requires(P const &p, Var &&var) {
+    evaluate(detail::select_algorithm<P, Var>(), p,
+             std::forward<Var>(var));
+  }
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+tag_invoke(evaluate_t, detail::automatic_selector, P const &p,
+           Var &&var) {
+  return evaluate(detail::select_algorithm<P, Var>(), p,
+                  std::forward<Var>(var));
+}
+} // namespace polygnition::polynomial
+
+namespace polygnition::polynomial {
 
 // NOTE: polynomial_t{cₙ, …, c₀}; deduction guide
 template <class T, class... U>

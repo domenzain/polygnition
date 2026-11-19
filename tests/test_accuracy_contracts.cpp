@@ -151,7 +151,12 @@ static_assert(can_compute_algorithm_error_bound<
               poly::algorithm::compensated_t, poly::polynomial_t<double, 4>,
               double>);
 static_assert(can_compute_algorithm_error_bound<
+              decltype(poly::automatic), poly::polynomial_t<double, 4>, double>);
+static_assert(can_compute_algorithm_error_bound<
               poly::algorithm::horner_t, poly::polynomial_t<double, 4>,
+              poly::dual<double>>);
+static_assert(can_compute_algorithm_error_bound<
+              decltype(poly::automatic), poly::polynomial_t<double, 4>,
               poly::dual<double>>);
 static_assert(can_compute_algorithm_error_bound<
               poly::algorithm::motzkin_t, poly::polynomial_t<double, 4>,
@@ -200,6 +205,7 @@ int main() {
     auto const got = poly::evaluate(poly::horner, p, x);
     auto const oracle = dd_horner(p, x);
     ut::expect(std::abs(got - oracle) <= bound);
+    ut::expect(bound == poly::error_bound(poly::automatic, p, 1.0));
   };
 
   ut::test("degree-zero evaluators project coefficients") = [] {
@@ -297,6 +303,44 @@ int main() {
         poly::error_bound(poly::compensated, constant, x);
     ut::expect(std::isfinite(constant_bound));
     ut::expect(std::abs(constant_got - p[1].value) <= constant_bound);
+  };
+
+  ut::test("default_error_bound_uses_configured_selection") = [] {
+    constexpr auto p = poly::literal<
+        1.0, -2.0, 3.0, -4.0, 5.0, -6.0, 7.0, -8.0, 9.0, -10.0, 11.0,
+        -12.0, 13.0, -14.0, 15.0, -16.0, 17.0, -18.0, 19.0, -20.0,
+        21.0>();
+
+    auto const implicit = poly::error_bound(p, 1.0);
+    auto const selected = poly::error_bound(poly::automatic, p, 1.0);
+    using selected_algorithm =
+        poly::selected_algorithm_t<decltype(p), double>;
+    auto const direct = poly::error_bound(selected_algorithm{}, p, 1.0);
+
+    ut::expect(implicit == selected);
+    ut::expect(selected == direct);
+  };
+
+  ut::test("taylor_error_bound_uses_selected_strategy") = [] {
+    constexpr auto p = poly::literal<0.125, -1.75, 3.5, -0.0625,
+                                     8.0, -11.0, 0.5>();
+    auto const x = poly::dual<double>{0.75, 0.625};
+    auto const got = poly::evaluate(poly::automatic, p, x);
+    auto const oracle =
+        poly::evaluate(poly::horner, p, poly::dual<long double>{0.75L, 0.625L});
+    auto const bounds = poly::dual<double>{1.0, 1.0};
+    auto const selected = poly::error_bound(poly::automatic, p, bounds);
+    using selected_algorithm =
+        poly::selected_algorithm_t<decltype(p), poly::dual<double>>;
+    auto const direct = poly::error_bound(selected_algorithm{}, p, bounds);
+
+    ut::expect(selected == direct);
+    ut::expect(selected > 0.0);
+    ut::expect(std::isfinite(selected));
+    ut::expect(std::abs(static_cast<long double>(got[0]) - oracle[0]) <=
+               selected);
+    ut::expect(std::abs(static_cast<long double>(got[1]) - oracle[1]) <=
+               selected);
   };
 
   ut::test("structured_dual_bound_covers_projected_norm") = [] {
@@ -402,12 +446,16 @@ int main() {
 
     auto const motzkin_bound = poly::error_bound(poly::motzkin, p, 1.0);
     auto const preprocessed_bound = poly::error_bound(poly::motzkin, pre, 1.0);
+    auto const automatic_bound = poly::error_bound(poly::automatic, p, 1.0);
 
     ut::expect(std::isfinite(motzkin_bound));
     ut::expect(std::isfinite(preprocessed_bound));
+    ut::expect(std::isfinite(automatic_bound));
     ut::expect(motzkin_bound >= preprocessed_bound);
     ut::expect(std::abs(poly::evaluate(poly::motzkin, p, x) - oracle) <=
                motzkin_bound);
+    ut::expect(std::abs(poly::evaluate(poly::automatic, p, x) - oracle) <=
+               automatic_bound);
   };
 
   ut::test("motzkin source and representation bounds keep distinct contracts") =
@@ -506,9 +554,14 @@ int main() {
     auto const oracle = bivariate_long_double_horner(surface, x, y);
     auto const explicit_bound =
         poly::error_bound(poly::multivariate_horner, surface, 1.0, 1.0);
+    auto const automatic_bound =
+        poly::error_bound(poly::automatic, surface, 1.0, 1.0);
+
     ut::expect(explicit_bound > 0.0);
     ut::expect(std::abs(static_cast<long double>(got) - oracle) <=
                explicit_bound);
+    ut::expect(std::abs(static_cast<long double>(surface(x, y)) - oracle) <=
+               automatic_bound);
   };
 
   ut::test("degree-zero multivariate bound projects to its coefficient") = [] {
@@ -516,7 +569,7 @@ int main() {
     constexpr auto constant_outer = poly::polynomial_t{coefficient};
     constexpr auto inner_radius = 0.75;
     auto const coefficient_bound =
-        poly::error_bound(poly::horner, coefficient, inner_radius);
+        poly::error_bound(poly::automatic, coefficient, inner_radius);
 
     ut::expect(poly::error_bound(
                    poly::multivariate_horner, constant_outer,
@@ -538,6 +591,23 @@ int main() {
 
     ut::expect(got == 1.0);
     ut::expect(got == poly::evaluate(poly::horner, p, 1.0F));
+  };
+
+  ut::test("automatic dispatch and bound share the selected algorithm") = [] {
+    constexpr auto safe = poly::literal<1.0, 2.0, 3.0, 4.0, 5.0>();
+    constexpr auto unsafe = poly::literal<1.0, 3.0, 2.0, -100000000.0,
+                                          -20000000000000000.0>();
+    auto const check_dispatch = []<typename P>(P const &p) {
+      using selected_algorithm = poly::selected_algorithm_t<P, double>;
+      ut::expect(poly::evaluate(poly::automatic, p, 0.25) ==
+                 poly::evaluate(selected_algorithm{}, p, 0.25));
+      ut::expect(poly::error_bound(poly::automatic, p, 1.0) ==
+                 poly::error_bound(selected_algorithm{}, p, 1.0));
+    };
+    check_dispatch(safe);
+    check_dispatch(unsafe);
+    expect_ulp(poly::automatic, safe, 0.25, 4);
+    expect_ulp(poly::automatic, unsafe, 0.25, 4);
   };
 
   ut::test("documented_strategy_ulp_envelopes") = [] {
@@ -568,6 +638,7 @@ int main() {
     for (auto const x : std::array{0.999, 1.0, 1.001}) {
       expect_abs(poly::horner, clustered, x, 2.0e-16);
       expect_abs(poly::motzkin, clustered, x, 5.0e-16);
+      expect_abs(poly::automatic, clustered, x, 5.0e-16);
       expect_abs(poly::compensated, clustered, x, 5.0e-20);
     }
   };

@@ -62,4 +62,40 @@ template <typename T>
   return motzkin_beta_chain_unchecked(leading, c3, c2, c1, c0);
 }
 
+template <typename T>
+[[nodiscard]] constexpr auto cancellation_ratio(T lhs, T rhs, T result) {
+  auto const local_scale =
+      std::max({T{1}, magnitude_bound<T>(lhs), magnitude_bound<T>(rhs)});
+  auto const floor = std::numeric_limits<T>::epsilon() * local_scale;
+  return local_scale / std::max(magnitude_bound<T>(result), floor);
+}
+
+template <typename T>
+[[nodiscard]] constexpr auto motzkin_cancellation_estimate(
+    T leading, T c3, T c2, T c1, T c0) -> T {
+  auto const beta = motzkin_beta_chain_unchecked(leading, c3, c2, c1, c0);
+  auto const coeff_scale =
+      std::max({T{1}, magnitude_bound<T>(beta.a3), magnitude_bound<T>(beta.a2),
+                magnitude_bound<T>(beta.a1), magnitude_bound<T>(beta.a0)});
+  auto const beta_scale =
+      std::max({magnitude_bound<T>(beta.beta0), magnitude_bound<T>(beta.z),
+                magnitude_bound<T>(beta.beta1), magnitude_bound<T>(beta.beta2),
+                magnitude_bound<T>(beta.beta3)});
+  auto const cancellation = std::max({
+      cancellation_ratio(beta.a3, T{1}, beta.beta0_input),
+      cancellation_ratio(beta.a2, beta.beta0_product, beta.z),
+      cancellation_ratio(beta.a1, beta.beta0_z, beta.beta1),
+      cancellation_ratio(beta.z, beta.two_beta1, beta.beta2),
+      cancellation_ratio(beta.a0, beta.beta1_product, beta.beta3)});
+  return std::max(cancellation, beta_scale / coeff_scale);
+}
+
+template <typename T>
+[[nodiscard]] constexpr auto motzkin_coefficients_are_safe(
+    T leading, T c3, T c2, T c1, T c0) -> bool {
+  // Roughly six lost decimal digits is where Motzkin's shorter recurrence stops
+  // being a good automatic default. Users may still request poly::motzkin
+  // explicitly for a preprocessed quartic whose domain is known to be benign.
+  return motzkin_cancellation_estimate(leading, c3, c2, c1, c0) <= T{1.0e6};
+}
 } // namespace polygnition::polynomial::detail

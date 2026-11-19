@@ -46,13 +46,13 @@ polygnition_codegen_literal_chebyshev(double x) {
 extern "C" [[gnu::noinline, gnu::used]] double
 polygnition_codegen_static_motzkin(double x) {
   constexpr auto p = poly::literal<2.0, -5.0, 7.0, -11.0, 13.0>();
-  return poly::evaluate(poly::motzkin, p, x);
+  return p(x);
 }
 
 extern "C" [[gnu::noinline, gnu::used]] double
 polygnition_codegen_algebra_static_motzkin(double x) {
   constexpr auto p = make_algebra_static_quartic();
-  return poly::evaluate(poly::motzkin, p, x);
+  return p(x);
 }
 
 extern "C" [[gnu::noinline, gnu::used]] double
@@ -126,7 +126,7 @@ extern "C" [[gnu::noinline, gnu::used]] double
 polygnition_codegen_knuth_eve_degree5(double x) {
   constexpr auto p = poly::literal<2.0, 3.0, 4.0, -7.0, -70.0, -29.0>();
   constexpr auto pre = poly::preprocess_knuth_eve(p, std::array{5.0, -7.0});
-  return poly::evaluate(poly::knuth_eve, pre, x);
+  return pre(x);
 }
 
 int main() {

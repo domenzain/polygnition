@@ -36,7 +36,10 @@ scale has the shape
 s(q) = 1 + k1 q + k2 q² + k3 q³ + k4 q⁴
 ```
 
-The calibration coefficients are fixed, so the radial scale can be a polynomial literal.
+`polygnition` lets that become a static degree-4 polynomial. Automatic dispatch
+selects the Motzkin path for this exact case when the constexpr Motzkin
+precomputation gate says the coefficient shape is numerically safe; otherwise it
+falls back to Horner.
 
 ```cpp
 #include <polygnition/poly.hpp>
@@ -78,7 +81,8 @@ evaluations at a complex point. A design-space search can multiply that by
 thousands of candidate filters; a responsive UI can do it repeatedly while a
 user drags a control.
 
-Evaluate both real quadratics at the same complex point and take their ratio.
+The two quadratics below use Horner. For real polynomials of degree four or
+higher at complex arguments, automatic evaluation selects Knuth's recurrence.
 
 ```cpp
 #include <cmath>
@@ -125,7 +129,7 @@ struct response_t {
 `polygnition/knuth_eve.hpp` adds a preprocessed Knuth-Eve evaluator for users
 who can supply the roots of the odd part of `p(x + shift)`. Raw polynomials are
 not automatically transformed into Knuth-Eve form because root selection is a
-numerical policy. The preprocessed form supports `evaluate` and `error_bound`.
+numerical policy. The preprocessed form supports `evaluate`, `error_bound`, and automatic selection.
 
 ```cpp
 #include <array>

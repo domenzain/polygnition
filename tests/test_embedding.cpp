@@ -86,6 +86,7 @@ concept evaluable = requires(Algorithm algorithm, P const &coefficients, X x) {
   poly::evaluate(algorithm, coefficients, x);
 };
 static_assert(!evaluable<poly::algorithm::horner_t, decltype(p), argument<2>>);
+static_assert(!evaluable<decltype(poly::automatic), decltype(p), argument<2>>);
 static_assert(poly::evaluate(poly::horner, poly::polynomial_t{7.0},
                              argument<0>{2.0})
                   .value == 7.0);
