@@ -120,6 +120,69 @@ struct factor_trace {
 
 constexpr polygnition::test::static_quartic static_view{};
 static_assert(poly::evaluate(poly::horner, static_view, 2.) == 20.);
+struct fma_only_value {
+  double value{};
+
+  [[nodiscard]] friend constexpr auto operator-(fma_only_value x) noexcept {
+    return fma_only_value{-x.value};
+  }
+};
+struct fma_only_coeff {
+  double value{};
+
+  [[nodiscard]] constexpr operator fma_only_value() const noexcept {
+    return {value};
+  }
+};
+struct fma_only_var {
+  double value{};
+};
+struct rvalue_only_lift_coeff {
+  double value{};
+
+  [[nodiscard]] constexpr operator double() && noexcept { return value + 10.0; }
+};
+
+[[nodiscard]] constexpr auto operator*(fma_only_coeff coeff,
+                                       fma_only_var x) noexcept
+    -> fma_only_value {
+  return {coeff.value * x.value};
+}
+
+[[nodiscard]] constexpr auto operator+(double, rvalue_only_lift_coeff const &c)
+    -> double {
+  return c.value;
+}
+
+auto operator*(fma_only_value, fma_only_var) -> fma_only_value = delete;
+
+[[nodiscard]] constexpr auto tag_invoke(polygnition::fma_t, fma_only_value a,
+                                        fma_only_var x,
+                                        fma_only_value c) noexcept
+    -> fma_only_value {
+  return {a.value * x.value + c.value};
+}
+
+[[nodiscard]] constexpr auto tag_invoke(polygnition::fma_t, fma_only_value a,
+                                        fma_only_value b,
+                                        fma_only_value c) noexcept
+    -> fma_only_value {
+  return {a.value * b.value + c.value};
+}
+
+static_assert(requires(fma_only_value accum, fma_only_var const &raw,
+                       fma_only_coeff const &coeff) {
+  poly::detail::fma_step<fma_only_value>(accum, raw, coeff);
+});
+static_assert(std::same_as<
+              decltype(poly::detail::eval_variable<fma_only_value,
+                                                   fma_only_coeff>(
+                  std::declval<fma_only_var const &>())),
+              fma_only_var>);
+static_assert(
+    poly::detail::coefficient_liftable_to<double, rvalue_only_lift_coeff>);
+static_assert(poly::detail::lift_coefficient<double>(
+                  rvalue_only_lift_coeff{7.0}) == 7.0);
 } // namespace
 
 int main() {
@@ -156,6 +219,14 @@ int main() {
         1.0 * x5 + 2.0 * x4 + 3.0 * x3 + 4.0 * x2 + 5.0 * x + 6.0;
     auto const got = poly::evaluate(poly::horner, p, x);
     ut::expect(ut::approx(got, expected, 1e-12));
+  };
+
+  ut::test("horner_dispatches_on_raw_fma_contract") = [] {
+    auto const p = poly::polynomial_t<fma_only_coeff, 2>{
+        fma_only_coeff{2.0}, fma_only_coeff{-3.0}, fma_only_coeff{4.0}};
+    auto const got = poly::evaluate(poly::horner, p, fma_only_var{3.0});
+
+    ut::expect(got.value == 13.0);
   };
 
   ut::test("coefficient subjects expose indexed storage") = [] {

@@ -33,6 +33,7 @@ endfunction()
 
 polygnition_add_test(test_polynomial_api)
 polygnition_add_test(test_evaluation)
+polygnition_add_test(test_embedding)
 polygnition_add_test(test_readme_examples)
 polygnition_add_test(test_accuracy_contracts)
 

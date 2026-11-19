@@ -4,6 +4,7 @@
 #include <array>
 #include <concepts>
 #include <cstddef>
+#include <initializer_list>
 #include <ranges>
 #include <tuple>
 #include <type_traits>
@@ -20,11 +21,33 @@ template <typename T> struct polynomial_subject_traits;
 template <typename T>
 using polynomial_subject_traits_t = polynomial_subject_traits<std::remove_cvref_t<T>>;
 
+template <typename Return> struct coefficient_lift_traits { static constexpr bool custom = false; };
+namespace detail {
+template <typename Coeff, typename Var, typename = void>
+struct coefficient_embedding_impl;
+} // namespace detail
+
+// Choose the constant used to start evaluation in the argument's algebra.
+// The evaluation operations determine the subsequent accumulator types.
+template <typename Coeff, typename Var>
+struct coefficient_embedding_traits
+    : detail::coefficient_embedding_impl<Coeff, Var> {};
+
 namespace detail {
 [[nodiscard]] constexpr auto coefficient_storage_index(
     int polynomial_degree, int coefficient_degree) noexcept -> std::size_t {
   return static_cast<std::size_t>(polynomial_degree - coefficient_degree);
 }
+
+template <typename... T>
+concept common_with_all = requires {
+  typename std::common_type_t<std::remove_cvref_t<T>...>;
+};
+
+template <typename... T>
+  requires common_with_all<T...>
+using common_with_all_t = std::common_type_t<std::remove_cvref_t<T>...>;
+
 } // namespace detail
 
 struct evaluate_t {
@@ -211,6 +234,292 @@ concept coefficient_polynomial_subject =
           typename polynomial_subject_traits_t<T>::coefficient_type>;
     };
 
+template <typename P>
+using polynomial_coefficient_t =
+    typename polynomial_subject_traits_t<P>::coefficient_type;
+
+template <typename T> struct value_shape {
+  using scalar_type = std::remove_cvref_t<T>;
+};
+template <typename T, int N>
+struct value_shape<polynomial_t<T, N>> : value_shape<T> {};
+
+template <polynomial_t P>
+struct value_shape<static_poly<P>> : value_shape<typename static_poly<P>::value_type> {};
+
+template <typename T>
+using value_shape_t = value_shape<std::remove_cvref_t<T>>;
+
+template <typename T>
+using scalar_component_t = typename value_shape_t<T>::scalar_type;
+template <typename T> concept lattice_value = arithmetic<T>;
+template <typename Coeff, typename Var, typename> struct coefficient_embedding_impl {};
+template <typename Coeff, typename Var>
+  requires (!coefficient_polynomial_subject<Var>) && requires { std::declval<Coeff>() * std::declval<Var>(); } &&
+           (!lattice_value<Coeff> || !lattice_value<Var>)
+struct coefficient_embedding_impl<Coeff, Var, void> {
+  using type = decltype(std::declval<Coeff>() * std::declval<Var>());
+};
+template <typename A, typename B, typename = void> struct coefficient_join {};
+template <typename A, typename B>
+  requires common_with_all<A, B> && (!lattice_value<A> || !lattice_value<B>)
+struct coefficient_join<A, B, void> { using type = common_with_all_t<A, B>; };
+template <typename A, typename B>
+  requires lattice_value<A> && lattice_value<B>
+struct coefficient_join<A, B, void> {
+  using scalar = common_with_all_t<scalar_component_t<A>, scalar_component_t<B>>;
+  using type = scalar;
+};
+template <typename Coeff, typename Var>
+  requires lattice_value<Coeff> && lattice_value<Var>
+struct coefficient_embedding_impl<Coeff, Var, void> : coefficient_join<Coeff, Var> {};
+template <typename Coeff, typename Var>
+using coefficient_embedding_t =
+    typename coefficient_embedding_traits<std::remove_cvref_t<Coeff>,
+                                          std::remove_cvref_t<Var>>::type;
+
+template <typename P, typename Var, typename = void>
+struct subject_eval_result {};
+
+template <typename P, typename Var>
+using eval_result_t = typename subject_eval_result<P, Var>::type;
+template <typename P, typename Var>
+concept horner_evaluable_at = coefficient_polynomial_subject<P> &&
+                              requires { typename eval_result_t<P, Var>; };
+template <typename Return, typename Source>
+[[nodiscard]] consteval auto real_storage_liftable_to_impl() -> bool {
+  using return_type = std::remove_cvref_t<Return>;
+  using source_type = std::remove_cvref_t<Source>;
+  if constexpr (std::convertible_to<Source const &, Return>) {
+    return true;
+  } else {
+    return requires(Source const &source) {
+      { Return{} + source } -> std::convertible_to<Return>;
+    };
+  }
+}
+
+template <typename Return, typename Source>
+concept real_storage_liftable_to =
+    real_storage_liftable_to_impl<Return, Source>();
+
+template <typename Return, typename Source>
+  requires real_storage_liftable_to<Return, Source>
+[[nodiscard]] constexpr auto lift_real_storage(Source const &source) -> Return {
+  using return_type = std::remove_cvref_t<Return>;
+  using source_type = std::remove_cvref_t<Source>;
+  if constexpr (std::convertible_to<Source const &, Return>) {
+    return static_cast<Return>(source);
+  } else {
+    return Return{} + source;
+  }
+}
+
+template <typename Return>
+using coefficient_lift_traits = ::polygnition::polynomial::coefficient_lift_traits<Return>;
+
+template <typename Return>
+concept custom_coefficient_lift =
+    coefficient_lift_traits<std::remove_cvref_t<Return>>::custom;
+
+template <typename Return, typename Coeff>
+[[nodiscard]] consteval auto coefficient_liftable_to_impl() -> bool {
+  using return_type = std::remove_cvref_t<Return>;
+  using coeff_type = std::remove_cvref_t<Coeff>;
+  if constexpr (custom_coefficient_lift<return_type>) {
+    return coefficient_lift_traits<return_type>::template liftable<coeff_type>();
+  } else {
+    return real_storage_liftable_to_impl<return_type, coeff_type>();
+  }
+}
+
+template <typename Return, typename Coeff>
+concept coefficient_liftable_to =
+    coefficient_liftable_to_impl<Return, Coeff>();
+
+template <typename Return, typename Coeff>
+  requires coefficient_liftable_to<Return, Coeff>
+[[nodiscard]] constexpr auto lift_coefficient(Coeff const &coeff) -> Return {
+  using return_type = std::remove_cvref_t<Return>;
+  if constexpr (custom_coefficient_lift<return_type>) {
+    return coefficient_lift_traits<return_type>::lift(coeff);
+  } else {
+    return lift_real_storage<Return>(coeff);
+  }
+}
+
+// A flat fold avoids template-depth growth for fixed-size accumulators. Check
+// every step before using it; type-changing recurrences need the recursive path.
+// Both paths derive their result type and execution from the same steps.
+template <typename Accum, typename Step, typename Indices>
+  requires std::is_object_v<Accum>
+struct indexed_fold_impl {};
+
+template <typename Accum, typename Step, std::size_t I>
+using indexed_step_t =
+    std::remove_cvref_t<decltype(std::declval<Step const &>()(
+        std::declval<Accum &>(), std::integral_constant<std::size_t, I>{}))>;
+
+template <typename Accum, typename Step, std::size_t I>
+concept preserving_step =
+    std::same_as<Accum, indexed_step_t<Accum, Step, I>> &&
+    requires(Accum &accum, Step const &step) {
+      {
+        accum = step(accum, std::integral_constant<std::size_t, I>{})
+      } -> std::same_as<Accum &>;
+    };
+
+template <typename Accum, typename Step, std::size_t... I>
+inline constexpr bool preserves_accumulator = std::ranges::all_of(
+    std::initializer_list<bool>{preserving_step<Accum, Step, I>...}, std::identity{});
+
+template <typename Accum, typename Step, std::size_t... I>
+  requires preserves_accumulator<Accum, Step, I...>
+struct indexed_fold_impl<Accum, Step, std::index_sequence<I...>> {
+  using type = Accum;
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE static constexpr auto
+  run(Accum accum, Step const &step) -> type {
+    // Braced expansion sequences the steps without nesting one expression per index.
+    (void)std::initializer_list<int>{
+        (static_cast<void>(accum = step(accum, std::integral_constant<std::size_t, I>{})),
+         0)...};
+    return accum;
+  }
+};
+
+template <typename Accum, typename Step, std::size_t I, std::size_t... Rest>
+  requires(!preserves_accumulator<Accum, Step, I, Rest...>) &&
+          requires {
+            typename indexed_fold_impl<indexed_step_t<Accum, Step, I>, Step,
+                                       std::index_sequence<Rest...>>::type;
+          }
+struct indexed_fold_impl<Accum, Step, std::index_sequence<I, Rest...>> {
+  using next = indexed_fold_impl<indexed_step_t<Accum, Step, I>, Step,
+                                 std::index_sequence<Rest...>>;
+  using type = typename next::type;
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE static constexpr auto
+  run(Accum accum, Step const step) -> type {
+    return next::run(step(accum, std::integral_constant<std::size_t, I>{}),
+                     step);
+  }
+};
+
+template <typename Accum, typename Step, std::size_t... I>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+indexed_fold(Accum accum, Step step, std::index_sequence<I...>) ->
+    typename indexed_fold_impl<Accum, Step, std::index_sequence<I...>>::type {
+  return indexed_fold_impl<Accum, Step, std::index_sequence<I...>>::run(accum,
+                                                                        step);
+}
+
+template <typename P, typename Step>
+[[nodiscard]] constexpr auto coefficient_step(P const &p, Step const &step) {
+  return [&]<typename Accum, typename Index>(
+             Accum const &accum,
+             Index) -> decltype(step(accum, p[Index::value + 1])) {
+    return step(accum, p[Index::value + 1]);
+  };
+}
+
+// Every polynomial subject is nonempty: seed c_n and take degree(p) steps.
+template <typename P, typename Seed, typename Step, std::size_t... I>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+coefficient_horner_fold(P const &p, Seed seed, Step step,
+                        std::index_sequence<I...> indices)
+    -> decltype(indexed_fold(seed(p[0]), coefficient_step(p, step), indices)) {
+  return indexed_fold(seed(p[0]), coefficient_step(p, step), indices);
+}
+
+template <typename P, typename Seed, typename Step>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+coefficient_horner_fold(P const &p, Seed seed, Step step) {
+  return coefficient_horner_fold(
+      p, seed, step,
+      std::make_index_sequence<static_cast<std::size_t>(
+          polynomial_subject_traits_t<P>::degree)>{});
+}
+
+template <typename Seed, typename Accum, typename Var, typename Coeff>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+fma_step(Accum accum, Var const &x, Coeff const &coeff)
+    -> std::decay_t<decltype(polygnition::fma(accum, x,
+                                              lift_coefficient<Seed>(coeff)))> {
+  return polygnition::fma(accum, x, lift_coefficient<Seed>(coeff));
+}
+
+template <typename Seed, typename Coeff, typename Var>
+  requires requires(Seed accum, Var const &raw, Coeff const &coeff) {
+    fma_step<Seed>(accum, raw, coeff);
+  } || coefficient_liftable_to<Seed, Var>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+eval_variable(Var const &x) {
+  if constexpr (requires(Seed accum, Var const &raw, Coeff const &coeff) {
+                  fma_step<Seed>(accum, raw, coeff);
+                })
+    return x;
+  else
+    return lift_coefficient<Seed>(x);
+}
+
+template <typename Seed, typename Var>
+[[nodiscard]] constexpr auto horner_step(Var const &x) {
+  return [&]<typename Accum, typename Coeff>(
+             Accum accum,
+             Coeff const &coeff) -> decltype(fma_step<Seed>(accum, x, coeff)) {
+    return fma_step<Seed>(accum, x, coeff);
+  };
+}
+
+template <typename Seed> struct coefficient_embedding {
+  template <typename Coeff>
+  [[nodiscard]] constexpr auto operator()(Coeff const &coeff) const
+      -> decltype(lift_coefficient<Seed>(coeff)) {
+    return lift_coefficient<Seed>(coeff);
+  }
+};
+
+// Seeded Horner, TAOCP vol. 2, §4.6.4, eq. (2) (p. 486).
+// The recurrence determines the result type, including degree growth.
+template <typename P, typename Var, typename Seed, std::size_t... I>
+  requires(sizeof...(I) > 0)
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+horner_indexed(P const &p, Var const &x, std::index_sequence<I...> indices)
+    -> decltype(coefficient_horner_fold(
+        p, coefficient_embedding<Seed>{},
+        horner_step<Seed>(eval_variable<Seed, polynomial_coefficient_t<P>>(x)),
+        indices)) {
+  auto const variable = eval_variable<Seed, polynomial_coefficient_t<P>>(x);
+  return coefficient_horner_fold(p, coefficient_embedding<Seed>{},
+                                 horner_step<Seed>(variable), indices);
+}
+
+template <typename P, typename Var, typename Seed>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+horner_indexed(P const &p, Var const &, std::index_sequence<>)
+    -> decltype(lift_coefficient<Seed>(p[0])) {
+  return lift_coefficient<Seed>(p[0]);
+}
+
+template <typename Seed, typename P, typename Var>
+concept horner_evaluable_as =
+    coefficient_polynomial_subject<P> && requires(P const &p, Var const &x) {
+      horner_indexed<P, Var, Seed>(
+          p, x,
+          std::make_index_sequence<polynomial_subject_traits_t<P>::degree>{});
+    };
+
+template <typename P, typename Var>
+  requires horner_evaluable_as<
+      coefficient_embedding_t<polynomial_coefficient_t<P>, Var>, P, Var>
+struct subject_eval_result<P, Var, void>
+    : std::type_identity<
+          decltype(horner_indexed<
+                   P, Var,
+                   coefficient_embedding_t<polynomial_coefficient_t<P>, Var>>(
+              std::declval<P const &>(), std::declval<Var const &>(),
+              std::make_index_sequence<
+                  polynomial_subject_traits_t<P>::degree>{}))> {};
+
 } // namespace detail
 
 template <std::size_t I, typename T, int N>
@@ -250,15 +559,11 @@ template <std::size_t I, polynomial_t P>
 }
 
 template <typename P, typename X>
-  requires detail::coefficient_polynomial_subject<P> && requires(typename polynomial_subject_traits_t<P>::coefficient_type c, X x,
-        std::common_type_t<typename polynomial_subject_traits_t<P>::coefficient_type, X> value) { value = polygnition::fma(value, x, c); }
-[[nodiscard]] constexpr auto tag_invoke(evaluate_t, algorithm::horner_t, P const &p, X const &x) {
-  using result_type = std::common_type_t<typename polynomial_subject_traits_t<P>::coefficient_type, X>;
-  // Seeded Horner, TAOCP vol. 2, §4.6.4, eq. (2) (p. 486).
-  auto value = static_cast<result_type>(p[0]);
-  for (std::size_t i = 1; i < std::ranges::size(p); ++i)
-    value = polygnition::fma(value, x, p[i]);
-  return value;
+  requires detail::horner_evaluable_at<P, X>
+[[nodiscard]] constexpr auto tag_invoke(evaluate_t, algorithm::horner_t,
+                                        P const &p, X const &x) {
+  using seed = detail::coefficient_embedding_t<detail::polynomial_coefficient_t<P>, X>;
+  return detail::horner_indexed<P, X, seed>(p, x, std::make_index_sequence<polynomial_subject_traits_t<P>::degree>{});
 }
 
 // NOTE: polynomial_t{cₙ, …, c₀}; deduction guide
