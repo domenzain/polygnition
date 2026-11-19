@@ -21,7 +21,10 @@ polygnition_add_benchmark(taocp_strategy_probe)
 polygnition_add_benchmark(toolbox_landscape)
 polygnition_add_benchmark(toolbox_accuracy)
 polygnition_add_benchmark(toolbox_grading)
-set_target_properties(toolbox_landscape toolbox_accuracy toolbox_grading PROPERTIES EXCLUDE_FROM_ALL TRUE)
+polygnition_add_benchmark(cyclic_points_probe)
+# The atlas has a large template matrix; build its generators explicitly.
+set_target_properties(toolbox_landscape toolbox_accuracy toolbox_grading cyclic_points_probe
+                      PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
 if (POLYGNITION_FULL_BATCH_THROUGHPUT_SWEEP)
   target_compile_definitions(batch_throughput_probe PRIVATE

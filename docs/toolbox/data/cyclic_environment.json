@@ -1,0 +1,96 @@
+{
+  "started_at_utc": "2026-09-14T21:31:54.698387+00:00",
+  "command": [
+    "./build/benchmark/cyclic_points_probe"
+  ],
+  "source_commit": "14c6e2b5db3ce6e46e0ec57b5530916aea79a8de",
+  "source_sha256": {
+    "benchmark/cyclic_points_probe.cpp": "2c894e014b3561c8dc98df36d4ba93c7cfbfd040afa1e3ac3b5d5d6f88e0e05b",
+    "include/polygnition/arithmetic.hpp": "52e7c8a47b0cbb3ecd13febac7afeb9efeedada3dd26932a8397a93dbdb1b66d",
+    "include/polygnition/cyclic.hpp": "34ff5b29d3dd3178cbe6a301e8de4798860c3fad4adbd86024621c4c1596d240",
+    "include/polygnition/detail/batch.hpp": "3249787fc8dd15b65378004f82aa7da6e24e187220bccbffd4f8f9a78af1d484",
+    "include/polygnition/detail/motzkin.hpp": "460b750234fec526998633aa22808b921dd8a0f21f0c00223f52daec932d7b70",
+    "include/polygnition/detail/selection.hpp": "b375819b506e5d1ee81d51ab9b08bd4785c5519b148d381477fe2b619258219e",
+    "include/polygnition/geometric_sum.hpp": "21b4bae537945a31233d8c49d45f29beb16eb238ac3a91edbc7b31c06f608965",
+    "include/polygnition/knuth_eve.hpp": "d170fc68c6e82667bb7fba4d2facda633681afc69f04b63ae76097f6c948d929",
+    "include/polygnition/newton.hpp": "bf467ccd8c5e5b8526e2f7d57b5a1097c7dd146e023b5cad8e9954ee9acfdad8",
+    "include/polygnition/poly.hpp": "fbe545168270c7eb1190a9bb3c402923aea39e5a2ba1d15ab06e9b66cbea6e2e",
+    "include/polygnition/prepared.hpp": "d697b96902586a94081c3599851cfcba38540e228682ab039f34e7e6ca73ee74",
+    "include/polygnition/structured.hpp": "07d775e53176a6f5f297bd870d0c893701ec9ea5ea9e773e89517fe07b146630",
+    "include/polygnition/target.hpp": "802a3ad9000eb934b781e875c2399de3ff290dbbcab32bdf324e34ff29db7a20",
+    "include/polygnition/taylor.hpp": "fb8d6cc5a0fafc2535baa596aed59f7ec9b53c180f842ccfe39de93933569d11",
+    "include/polygnition/util.hpp": "4ba3874585a4a76585c4a05bdb7fb224f90011384ab3ef3a80b424a5469909eb"
+  },
+  "finished_at_utc": "2026-09-14T21:33:57.426607+00:00",
+  "elapsed_seconds": 122.65970124298474,
+  "exit_code": 0,
+  "compiler": "gcc 15.2.0",
+  "cpu": "Intel(R) Core(TM) i7-8850H CPU @ 2.60GHz",
+  "cpu_source": "CPU brand from the earlier toolbox probe on this same host",
+  "platform": "macOS-15.7.9-x86_64-i386-64bit-Mach-O",
+  "target_profile": 1,
+  "target_profile_name": "x86_intel_coffee_lake",
+  "row_count": 672,
+  "case_count": 144,
+  "compile_commands": [
+    {
+      "directory": "/Users/domenzain/repos/polygnition/build",
+      "command": "/usr/local/bin/g++-15 -DPOLYGNITION_TARGET_PROFILE=1 -I/Users/domenzain/repos/polygnition/internal -I/Users/domenzain/repos/polygnition/include -std=c++23 -O3 -march=native -o benchmark/CMakeFiles/cyclic_points_probe.dir/cyclic_points_probe.cpp.o -c /Users/domenzain/repos/polygnition/benchmark/cyclic_points_probe.cpp",
+      "file": "/Users/domenzain/repos/polygnition/benchmark/cyclic_points_probe.cpp",
+      "output": "/Users/domenzain/repos/polygnition/build/benchmark/CMakeFiles/cyclic_points_probe.dir/cyclic_points_probe.cpp.o"
+    }
+  ],
+  "data_sha256": {
+    "cyclic_points.csv": "ac2fe9345222f11bbd47b99cc1c8b926f2281af11b46fe5bc94112a799385d07"
+  },
+  "validation_seeds": [
+    5573589319906701683,
+    1729,
+    20260914
+  ],
+  "reference": {
+    "type": "long double",
+    "mantissa_bits": 64,
+    "method": "independent power sum at every actual rounded input point",
+    "sanity_tolerance": "256 * epsilon(T) * (degree+1) * (1+abs(reference)); diagnostic gate, not an error certificate"
+  },
+  "timing": {
+    "clock": "std::chrono::steady_clock",
+    "repeats": 7,
+    "method_order": "rotated each repeat",
+    "groups_per_call": {
+      "roots_of_unity": 1,
+      "interior_circles": 128,
+      "unit_circle": 128
+    },
+    "target_points_per_sample": 65536,
+    "actual_points_per_sample": "groups * points * calls, reported per row",
+    "excluded": [
+      "preparation",
+      "root generation",
+      "point materialization",
+      "reference checks",
+      "checksum reduction"
+    ],
+    "cpu_frequency": "not pinned",
+    "concurrent_compilation": false
+  },
+  "plotting": {
+    "command": "uv run --with matplotlib python benchmark/plot_cyclic_points.py",
+    "matplotlib": "3.10.7",
+    "numpy": "2.3.4",
+    "formats": [
+      "SVG",
+      "PNG"
+    ],
+    "reproducibility": "static SVG hash salt and omitted creation dates"
+  },
+  "notes": [
+    "Every compared method writes the same number of outputs per call within its cell. Canonical and rotated panels differ in batch size.",
+    "The canonical noinline kernel recomputes the values for every call; a memory barrier prevents retaining the previous answer.",
+    "Measured source hashes and commit precede a constraint-only refinement rejecting growing polynomial arguments. That refinement does not change the measured arithmetic kernel.",
+    "One deterministic coefficient stream per degree, rounded separately to float and double.",
+    "Prepared root tables occupy N*sizeof(Root) bytes.",
+    "This is a local cached-buffer benchmark; minima and maxima are sample spread, not confidence intervals."
+  ]
+}

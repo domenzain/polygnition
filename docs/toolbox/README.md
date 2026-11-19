@@ -87,6 +87,16 @@ always has smaller error. Values below the long-double reference floor are
 plotted at that floor. The quotient probe forms its numerator power by repeated
 multiplication, so changing the power implementation can change its curve.
 
+## Share work across structured point sequences
+
+[Cyclic simultaneous evaluation](../cyclic.md) generalizes the opposite-point
+pair to `x*ω^k`. The new measurements compare shared binomial reduction and a
+small Fourier transform against the fastest applicable independent evaluator,
+including tuned batching and unit-circle Knuth. They also report accuracy at
+the actual rounded points.
+
+![Cyclic simultaneous evaluation speedup](figures/cyclic_speedup.svg)
+
 ## Grading controls which coefficients exist
 
 ![Full polynomial versus Taylor composition costs](figures/grading.svg)
