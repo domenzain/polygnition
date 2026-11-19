@@ -1,0 +1,73 @@
+{
+  "source_base_commit": "cac919107c54d319b0563a7cbe6c2329aebd70ac",
+  "recorded_date": "2026-09-14",
+  "target_profile": 1,
+  "notes": [
+    "Runtime real coefficients; real and complex arguments.",
+    "Cached prepared throughput; no compilation or preparation timing.",
+    "Default full timing run: 128 calls of 4096 points in each of seven repeats.",
+    "Accuracy reference: long double; precision recorded in accuracy/metadata.csv.",
+    "All library changes were already committed before this documentation and probe work."
+  ],
+  "compile_commands": [
+    {
+      "directory": "/Users/domenzain/repos/polygnition/build",
+      "command": "/usr/local/bin/g++-15 -DPOLYGNITION_TARGET_PROFILE=1 -I/Users/domenzain/repos/polygnition/include -std=c++23 -o examples/CMakeFiles/polygnition_sensor_filter.dir/sensor_filter.cpp.o -c /Users/domenzain/repos/polygnition/examples/sensor_filter.cpp",
+      "file": "/Users/domenzain/repos/polygnition/examples/sensor_filter.cpp",
+      "output": "/Users/domenzain/repos/polygnition/build/examples/CMakeFiles/polygnition_sensor_filter.dir/sensor_filter.cpp.o"
+    },
+    {
+      "directory": "/Users/domenzain/repos/polygnition/build",
+      "command": "/usr/local/bin/g++-15 -DPOLYGNITION_TARGET_PROFILE=1 -I/Users/domenzain/repos/polygnition/internal -I/Users/domenzain/repos/polygnition/include -std=c++23 -O3 -march=native -o benchmark/CMakeFiles/toolbox_landscape.dir/toolbox_landscape.cpp.o -c /Users/domenzain/repos/polygnition/benchmark/toolbox_landscape.cpp",
+      "file": "/Users/domenzain/repos/polygnition/benchmark/toolbox_landscape.cpp",
+      "output": "/Users/domenzain/repos/polygnition/build/benchmark/CMakeFiles/toolbox_landscape.dir/toolbox_landscape.cpp.o"
+    },
+    {
+      "directory": "/Users/domenzain/repos/polygnition/build",
+      "command": "/usr/local/bin/g++-15 -DPOLYGNITION_TARGET_PROFILE=1 -I/Users/domenzain/repos/polygnition/internal -I/Users/domenzain/repos/polygnition/include -std=c++23 -O3 -march=native -o benchmark/CMakeFiles/toolbox_accuracy.dir/toolbox_accuracy.cpp.o -c /Users/domenzain/repos/polygnition/benchmark/toolbox_accuracy.cpp",
+      "file": "/Users/domenzain/repos/polygnition/benchmark/toolbox_accuracy.cpp",
+      "output": "/Users/domenzain/repos/polygnition/build/benchmark/CMakeFiles/toolbox_accuracy.dir/toolbox_accuracy.cpp.o"
+    },
+    {
+      "directory": "/Users/domenzain/repos/polygnition/build",
+      "command": "/usr/local/bin/g++-15 -DPOLYGNITION_TARGET_PROFILE=1 -I/Users/domenzain/repos/polygnition/internal -I/Users/domenzain/repos/polygnition/include -std=c++23 -O3 -march=native -o benchmark/CMakeFiles/toolbox_grading.dir/toolbox_grading.cpp.o -c /Users/domenzain/repos/polygnition/benchmark/toolbox_grading.cpp",
+      "file": "/Users/domenzain/repos/polygnition/benchmark/toolbox_grading.cpp",
+      "output": "/Users/domenzain/repos/polygnition/build/benchmark/CMakeFiles/toolbox_grading.dir/toolbox_grading.cpp.o"
+    }
+  ],
+  "recorded_at_utc": "2026-09-14T19:39:18.762860+00:00",
+  "performance_metadata": [
+    "polygnition toolbox landscape batch-throughput atlas",
+    "compiler=gcc 15.2.0",
+    "cpu=Intel(R) Core(TM) i7-8850H CPU @ 2.60GHz",
+    "flags=std=c++23;optimized=yes;fast_math=no;ndebug=no;isa=avx2",
+    "preparation=excluded from timed region",
+    "complex_tree_algorithms=estrin,dorn2,dorn4 at degrees 2 and 128; all degrees retain complex horner, automatic, knuth, and unit-circle knuth where valid",
+    "timing=steady_clock; one 4096-element varying input buffer; 128 prepared batch calls per repeat; 7 repeats; median and min-max spread",
+    "reference=independent long-double power-sum spotcheck on first 64 outputs",
+    "spotcheck_tolerance=1024*(degree+1)*epsilon*(1+abs(reference)); FAIL marks a nonfinite or over-tolerance result"
+  ],
+  "plotting": {
+    "matplotlib": "3.10.7",
+    "command": "uv run --with matplotlib python benchmark/plot_toolbox.py",
+    "outputs": "SVG and PNG; static SVG identifiers and omitted creation dates"
+  },
+  "source_sha256": {
+    "benchmark/toolbox_landscape.cpp": "41ee429969a5278b18e9d76174db4fbb11fccf874124ef7ea79b0f33e1ec1f49",
+    "benchmark/toolbox_accuracy.cpp": "8f0f095dc91e235aaa3b25ae8192adc7513ad7fbd0c582ad48697ba8d5e76fd1",
+    "benchmark/toolbox_grading.cpp": "7fddc2f197ba2585bf94a08223ef39f1c13555e26135f6e81d57ae103e758344",
+    "examples/sensor_filter.cpp": "59a0cd79679db1ce975067f4bee9f13cc0501a672de1d4d0a3248d7ec7a05d33"
+  },
+  "data_sha256": {
+    "accuracy/geometric_sum.csv": "58abec06366d63d0a17985f2aad0d6a69e69452f535de50a6984c36a9a700572",
+    "accuracy/metadata.csv": "85d97169e5c7e395203117a34509e9e6d38f9996bd3c7deecdc03cbfd8b601b7",
+    "accuracy/newton_shifted.csv": "5443596b543bea5969882b146a93ec93192ec5832af59abbd51e8cf88f5d2ed8",
+    "accuracy/repeated_root.csv": "9a927b239eb5e979f85dc816053f951f7cdcba945fc67f7c1dec48a6ba62dae4",
+    "applied/frequency.csv": "673fa112c19edbbd228b2ca65d2e6d4b7f7608e6885b89c7d228002494260a40",
+    "applied/signal.csv": "56af495a78aca70392eb46a1f0955632b10d0456a3acd9d57dd577fb78ee4d21",
+    "grading.csv": "6f4b3d75299b39ac1fbc15eecb865be247980c6d7918e5a34e67659ce6325b3c",
+    "performance.csv": "479ebe1788ff974f16b4bbf4e51365364dab231ac4ac71be9f70b3f4d525d5bc"
+  },
+  "target_profile_name": "x86_intel_coffee_lake",
+  "source_commit": "0cc340a59739224656fe184bc3582a0bd9cb9af9"
+}
