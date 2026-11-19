@@ -14,3 +14,9 @@ target_link_libraries(polygnition_composition_showcase PRIVATE polygnition::poly
 if (ENABLE_TESTING)
   add_test(NAME example_composition_showcase COMMAND polygnition_composition_showcase)
 endif()
+
+add_executable(polygnition_option_stress option_stress.cpp)
+target_link_libraries(polygnition_option_stress PRIVATE polygnition::polygnition)
+if (ENABLE_TESTING)
+  add_test(NAME example_option_stress COMMAND polygnition_option_stress)
+endif()

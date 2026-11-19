@@ -1,0 +1,35 @@
+Measured 2026-09-06 on macOS x86-64.
+Compiler: GCC 15.2.0. Benchmark flags: -std=c++23 -O3 -march=native
+Target profile: 1 (Coffee Lake); native ISA includes AVX2 and FMA.
+Validation uses the existing build configuration (no optimization flags).
+Required CMake/Ninja/CTest verification: 20/20 tests passed.
+
+VALIDATION
+max full-rectangle P&L error ($): 3.893617e-05
+max path P&L error ($): 3.512880e-05
+max delta / gamma errors: 7.444754e-06 / 1.281533e-05
+max vega / vanna / volga errors (vol points, squared for volga): 6.273723e-04 / 1.075145e-04 / 3.384462e-03
+max path slope / curvature errors: 1.297132e-03 / 5.523130e-02
+max composition discrepancy ($): 4.365575e-11
+max batch evaluation discrepancy ($): 2.133760e-11
+path evaluation roundoff bound ($): 5.980552e-10
+
+32 positions; spot hedge: -2684.10 shares
+base delta (shares): 0.00; gamma (shares/$): -383.98; vega ($/vol point): -19469.60
+severity,spot,volatility_percent,pnl,quadratic_pnl
+-1.00,115.00,22.50,5988.75,7360.45
+-0.50,107.50,23.44,19748.79,20092.86
+0.00,100.00,25.00,0.00,-0.00
+0.50,92.50,27.19,-52291.54,-52918.13
+1.00,85.00,30.00,-132905.30,-138661.53
+
+BENCHMARK (seven rotating rounds; min/median/max across rounds)
+compiler=15.2.0,profile=1,degree=28,coefficient_bytes=232,lanes=1,unroll=1,automatic_is_horner=0,reference_mantissa_bits=64,scenarios=65537,rounds=7
+fit_and_compile_ms=5.942
+method,median_ns_per_scenario,min_ns,max_ns,million_scenarios_per_second,checksum
+black_scholes_book,2221.234,2072.219,2265.743,0.450,-1405148609.205
+aggregated_surface,16.060,14.950,19.550,62.266,-1405148609.014
+manual_composed_horner,21.438,16.299,27.031,46.646,-1405148609.014
+library_batch_horner,8.148,7.988,9.720,122.736,-1405148609.014
+library_batch_automatic,3.029,2.515,3.765,330.103,-1405148609.014
+fit_and_compile_amortizes_after_scenarios=2679.000

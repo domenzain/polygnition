@@ -141,6 +141,29 @@ struct response_t {
 }
 ```
 
+### 3. Option-book stress tests: compile the book into the scenario loop
+
+A spot hedge removes today's delta, but a joint spot/volatility stress still
+exposes gamma, vega and cross risk. The [finance example](docs/finance.md) fits
+two-variable price surfaces for 32 European option positions, aggregates them
+with their hedge, and substitutes a nonlinear stress trajectory:
+
+```cpp
+constexpr auto spot_stress = poly::literal<-1.0, 0.0>();
+constexpr auto vol_stress = poly::literal<0.25, 0.75, 0.0>();
+auto const path = pnl_surface(spot_stress, vol_stress);
+auto const fast = poly::prepare(poly::automatic, path,
+                                poly::for_throughput_argument<double>);
+(void)fast(poly::batch_input(severities), poly::batch_output(pnl));
+```
+
+The hot loop evaluates one degree-28 polynomial with 232 bytes of coefficients.
+Taylor series retain the Greeks; the full polynomial captures losses that a
+second-order approximation misses. The runnable example checks prices and
+sensitivities against analytic Black–Scholes references. Its benchmark separates
+full repricing, the aggregated surface, ordinary Horner, and prepared batch
+evaluation, and reports fitting cost as well as throughput.
+
 ## API sketch
 
 ```cpp
