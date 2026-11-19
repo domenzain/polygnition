@@ -118,7 +118,9 @@ struct response_t {
 Dense polynomials store `[cₙ, …, c₀]`; indexing/ranges use storage order, while
 `coeff<D>()` and `coeff(int)` use degree order. `poly::effective_degree(p)`
 returns the mathematical degree and reports `-1` for the zero polynomial.
-`poly::trim(p)` removes stored leading zeroes from a static polynomial.
+`poly::differentiate(p)` returns the formal derivative. `poly::trim(p)` removes
+stored leading zeroes from `static_poly` values; runtime polynomials keep their
+stored extent.
 
 A coefficient-bearing polynomial subject is a sized random-access range of
 exactly `degree + 1` coefficients. `p[i]` and iteration follow the dense

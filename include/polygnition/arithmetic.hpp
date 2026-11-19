@@ -38,6 +38,15 @@ template <field_coefficient T, typename U>
   return lhs / rhs;
 }
 
+template <typename T>
+constexpr auto derivative_coeff(T const &coeff, int degree) {
+  if constexpr (graded_polynomial_operand<T>) {
+    return coeff * degree;
+  } else {
+    return coeff * lift_coefficient<std::remove_cvref_t<T>>(degree);
+  }
+}
+
 template <polynomial_t P>
 [[nodiscard]] consteval auto effective_degree_value() -> int {
   return representable_degree(static_polynomial_effective_degree<P>());
@@ -331,6 +340,24 @@ template <typename Result, typename Source, typename Transform>
   return out;
 }
 
+template <typename Result, int SourceDegree, typename Source>
+[[nodiscard]] constexpr auto derivative_graded_value(Source const &source)
+    -> Result {
+  using R = typename Result::value_type;
+  constexpr int result_degree = Result::degree;
+  Result out{};
+  auto const &graded = as_graded(source);
+  if constexpr (SourceDegree == 0) {
+    out[0] = R{};
+  } else {
+    for (int d = 0; d < SourceDegree; ++d) {
+      out[coefficient_storage_index(result_degree, d)] =
+          derivative_coeff(graded_coefficient_as<R>(graded, d + 1), d + 1);
+    }
+  }
+  return out;
+}
+
 template <typename Result, typename Source, typename Scalar>
 [[nodiscard]] constexpr auto divide_graded_value_by_scalar(
     Source const &value, Scalar const &scalar) -> Result {
@@ -379,6 +406,24 @@ template <typename P, typename Scalar>
     return divide_graded_value_by_scalar<result_t>(value, divisor);
   };
   return constexpr_lifted<kernel>(p, scalar);
+}
+
+template <typename P>
+  requires graded_polynomial_operand<P> &&
+           requires(graded_operand_coefficient_t<P> coeff) {
+             derivative_coeff(coeff, 1);
+           }
+[[nodiscard]] constexpr auto derivative_polynomial_like(P const &p) {
+  using R = decltype(derivative_coeff(
+      std::declval<graded_operand_coefficient_t<P> const &>(), 1));
+  constexpr int source_degree = graded_operand_degree<P>();
+  constexpr int result_degree = source_degree == 0 ? 0 : source_degree - 1;
+
+  using result_t = subject_rebind_t<P, R, result_degree>;
+  constexpr auto kernel = []<typename Value>(Value const &value) {
+    return derivative_graded_value<result_t, source_degree>(value);
+  };
+  return constexpr_lifted<kernel>(p);
 }
 
 } // namespace detail
@@ -432,6 +477,12 @@ template <typename P, typename Scalar>
   }
 [[nodiscard]] constexpr auto operator/(P const &p, Scalar const &scalar) {
   return detail::divide_by_scalar(p, scalar);
+}
+
+template <typename P>
+  requires requires(P const &p) { detail::derivative_polynomial_like(p); }
+[[nodiscard]] constexpr auto differentiate(P const &p) {
+  return detail::derivative_polynomial_like(p);
 }
 
 static_assert(::polygnition::closed_ring<polynomial_t<double, 0>>);

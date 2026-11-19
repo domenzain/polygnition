@@ -500,6 +500,23 @@ int main() {
     static_assert(!poly::same_polynomial(wrap(L{1, 3}), b));
   };
 
+  ut::test("formal_derivative") = [] {
+    auto constexpr p = poly::literal<4.0, -3.0, 2.0, -1.0>();
+    auto constexpr dp = poly::differentiate(p);
+    auto constexpr dc = poly::differentiate(poly::literal<7.0>());
+
+    static_assert(std::is_same_v<decltype(dp),
+                                 decltype(poly::literal<12.0, -6.0, 2.0>())
+                                     const>);
+    static_assert(dp == poly::polynomial_t{12.0, -6.0, 2.0});
+    static_assert(dc == poly::polynomial_t{0.0});
+    static_assert(poly::effective_degree(dc) == -1);
+    static_assert(std::is_same_v<decltype(poly::differentiate(
+                                     compose_static_quartic())),
+                                 decltype(poly::literal<8.0, -15.0, 14.0,
+                                                        -11.0>())>);
+  };
+
   ut::test("scalar_division_preserves_static_degree") = [] {
     auto const p = poly::polynomial_t{6.0, -3.0, 12.0};
     auto const q = p / 3;

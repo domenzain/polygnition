@@ -123,6 +123,7 @@ struct factor_trace {
 constexpr polygnition::test::static_quartic static_view{};
 static_assert(poly::evaluate(poly::horner, static_view, 2.) == 20.);
 constexpr polygnition::test::read_only_line line_view{};
+static_assert(poly::differentiate(line_view) == poly::literal<3.>());
 static_assert(-line_view == poly::literal<-3., -1.>());
 
 struct fma_only_value {

@@ -44,7 +44,8 @@ template <int N, int M, typename T = int> constexpr bool check_composition() {
     if (composed(x) != p(q(x)))
       return false;
   }
-  return true;
+  auto const chain = poly::differentiate(p)(q) * poly::differentiate(q);
+  return poly::same_polynomial(poly::differentiate(composed), chain);
 }
 
 template <int N> constexpr bool check_inner_degrees() {
