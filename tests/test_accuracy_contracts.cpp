@@ -67,9 +67,14 @@ static_assert(can_compute_algorithm_error_bound<
 static_assert(can_compute_algorithm_error_bound<
               poly::algorithm::dorn_t<2>, poly::polynomial_t<double, 4>, double>);
 static_assert(can_compute_algorithm_error_bound<
+              poly::algorithm::motzkin_t, poly::polynomial_t<double, 4>, double>);
+static_assert(can_compute_algorithm_error_bound<
               poly::algorithm::knuth_t, poly::polynomial_t<double, 4>, double>);
 static_assert(can_compute_algorithm_error_bound<
               poly::algorithm::horner_t, poly::polynomial_t<double, 4>,
+              poly::dual<double>>);
+static_assert(can_compute_algorithm_error_bound<
+              poly::algorithm::motzkin_t, poly::polynomial_t<double, 4>,
               poly::dual<double>>);
 static_assert(can_compute_algorithm_error_bound<
               poly::algorithm::horner_t, poly::polynomial_t<double, 4>,
@@ -259,7 +264,48 @@ int main() {
     check(poly::dorn<2>);
   };
 
+  ut::test("motzkin_and_automatic_error_bounds_cover_oracle") = [] {
+    constexpr auto p = poly::literal<1.0, 2.0, 3.0, 4.0, 5.0>();
+    constexpr auto pre = poly::preprocess_motzkin(p);
+    auto const x = 0.25;
+    auto const oracle = long_double_horner(p, x);
+
+    auto const motzkin_bound = poly::error_bound(poly::motzkin, p, 1.0);
+    auto const preprocessed_bound = poly::error_bound(poly::motzkin, pre, 1.0);
+
+    ut::expect(std::isfinite(motzkin_bound));
+    ut::expect(std::isfinite(preprocessed_bound));
+    ut::expect(motzkin_bound >= preprocessed_bound);
+    ut::expect(std::abs(poly::evaluate(poly::motzkin, p, x) - oracle) <=
+               motzkin_bound);
+  };
+
+  ut::test("motzkin source and representation bounds keep distinct contracts") =
+      [] {
+    constexpr auto p = poly::literal<1.1, 2.2, -3.3, 4.4, -5.5>();
+    constexpr auto pre = poly::preprocess_motzkin(p);
+    auto const source_bound = poly::error_bound(poly::motzkin, p, 1.0);
+    auto const representation_bound =
+        poly::error_bound(poly::motzkin, pre, 1.0);
+
+    ut::expect(source_bound >= representation_bound);
+    for (auto const x : std::array{-0.875, -0.25, 0.25, 0.875}) {
+      auto const source_value = poly::evaluate(poly::motzkin, p, x);
+      auto const source_oracle = long_double_horner(p, x);
+      ut::expect(std::abs(static_cast<long double>(source_value) -
+                          source_oracle) <= source_bound);
+
+      auto const representation_value = poly::evaluate(poly::motzkin, pre, x);
+      auto const representation_oracle =
+          poly::evaluate(poly::motzkin, pre, static_cast<long double>(x));
+      ut::expect(std::abs(static_cast<long double>(representation_value) -
+                          representation_oracle) <= representation_bound);
+    }
+  };
+
   ut::test("complex envelopes obey layout and radius contracts") = [] {
+    constexpr auto motzkin_source =
+        poly::literal<1.1, 2.2, -3.3, 4.4, -5.5>();
     constexpr auto knuth_source =
         poly::literal<0.206572083826147, 0.413144167652294,
                       0.206572083826147>();
@@ -310,6 +356,7 @@ int main() {
     check(poly::horner, knuth_source, knuth_source, false);
     check(poly::estrin, knuth_source, knuth_source, false);
     check(poly::dorn<2>, knuth_source, knuth_source, false);
+    check(poly::motzkin, motzkin_source, motzkin_source, true);
     check(poly::knuth, knuth_source, knuth_source, true);
   };
 

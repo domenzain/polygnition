@@ -1689,6 +1689,60 @@ template <typename ScalarTrace, scalar_radius_domain_value X>
   return split_complex<ScalarTrace>{radius, radius};
 }
 
+template <std::floating_point T>
+[[nodiscard]] constexpr auto inflate_nonnegative_bound(T value,
+                                                       int operation_budget)
+    -> T {
+  if (!(value >= T{})) {
+    return std::numeric_limits<T>::infinity();
+  }
+  auto const slack = static_cast<T>(operation_budget) *
+                     std::numeric_limits<T>::epsilon();
+  if (!(slack < T{1})) {
+    return std::numeric_limits<T>::infinity();
+  }
+  return (value + std::numeric_limits<T>::denorm_min()) / (T{1} - slack);
+}
+
+template <typename Value>
+[[nodiscard]] constexpr auto motzkin_coefficient_residuals(
+    Value leading, Value beta0, Value beta1, Value beta2, Value beta3,
+    Value source_leading, Value c3, Value c2, Value c1, Value c0)
+    -> std::array<Value, 5> {
+  auto const two_beta0_plus_one = Value{2} * beta0 + Value{1};
+  auto const x3 = leading * two_beta0_plus_one;
+  auto const x2 =
+      leading * (beta0 * (beta0 + Value{1}) + Value{2} * beta1 + beta2);
+  auto const x1 =
+      leading * (beta1 * two_beta0_plus_one + beta0 * beta2);
+  auto const x0 = leading * (beta1 * (beta1 + beta2) + beta3);
+  return {leading - source_leading, x3 - c3, x2 - c2, x1 - c1,
+          x0 - c0};
+}
+
+template <std::floating_point T>
+[[nodiscard]] constexpr auto motzkin_coefficient_error_certificate(
+    T leading, T beta0, T beta1, T beta2, T beta3, T source_leading, T c3,
+    T c2, T c1, T c0) -> std::array<T, 5> {
+  auto const rounded = motzkin_coefficient_residuals(
+      leading, beta0, beta1, beta2, beta3, source_leading, c3, c2, c1, c0);
+  using trace_t = roundoff_trace<T, T>;
+  auto const traced = motzkin_coefficient_residuals(
+      trace_t{leading}, trace_t{beta0}, trace_t{beta1}, trace_t{beta2},
+      trace_t{beta3}, trace_t{source_leading}, trace_t{c3}, trace_t{c2},
+      trace_t{c1}, trace_t{c0});
+
+  auto certificate = std::array<T, 5>{};
+  for (auto i = std::size_t{}; i < certificate.size(); ++i) {
+    auto const raw = magnitude_bound<T>(rounded[i]) +
+                     traced[i].error_bound();
+    // Account conservatively for construction of the trace magnitude, gamma,
+    // residual addition, and the certificate arithmetic itself.
+    certificate[i] = inflate_nonnegative_bound(raw, 32);
+  }
+  return certificate;
+}
+
 template <typename Algorithm>
 using evaluation_scheme = ::polygnition::polynomial::evaluation_scheme<Algorithm>;
 
@@ -1856,6 +1910,29 @@ struct evaluation_scheme_impl<algorithm::motzkin_t>
     return evaluate_motzkin_as<Compute>(pre, x);
   }
 
+  template <typename P, typename T, typename X>
+    requires motzkin_polynomial_is_preprocessable_v<std::remove_cvref_t<P>>
+  [[nodiscard]] static constexpr auto preparation_error_bound(
+      P const &source, motzkin_preprocessed_t<T> const &pre, X const &xmax) {
+    using bound_t = bound_scalar_join_t<T, X>;
+    auto const coefficient_error = motzkin_coefficient_error_certificate(
+        pre.leading, pre.beta0, pre.beta1, pre.beta2, pre.beta3, source[0],
+        source[1], source[2], source[3], source[4]);
+    using magnitude_trace_t = roundoff_trace<bound_t, bound_t>;
+    auto const envelope = [&] {
+      if constexpr (scalar_radius_domain_value<X>) {
+        return complex_radius_trace_argument<magnitude_trace_t>(xmax);
+      } else {
+        return trace_envelope<magnitude_trace_t>(xmax);
+      }
+    }();
+    auto const ax = summarize_trace(envelope).magnitude;
+    auto error = static_cast<bound_t>(coefficient_error[0]);
+    for (auto i = std::size_t{1}; i < coefficient_error.size(); ++i) {
+      error = error * ax + static_cast<bound_t>(coefficient_error[i]);
+    }
+    return inflate_nonnegative_bound(error, 16);
+  }
 };
 
 template <typename Algorithm, bool UnitNorm>
@@ -2014,17 +2091,36 @@ template <typename Algorithm, typename Subject>
 
 template <typename Algorithm, typename Subject, typename X>
 concept bounded_scheme_for = has_evaluation_scheme<Algorithm> &&
-    (scheme_prepare_is_identity<Algorithm, Subject>()) &&
     requires(Algorithm algorithm, Subject const &subject, X const &xmax) {
       scheme_error_bound(algorithm, scheme_prepare(algorithm, subject), xmax);
-    };
+    } &&
+    (scheme_prepare_is_identity<Algorithm, Subject>() ||
+     requires(Algorithm algorithm, Subject const &subject, X const &xmax) {
+       evaluation_scheme<std::remove_cvref_t<Algorithm>>::
+           preparation_error_bound(subject,
+                                   scheme_prepare(algorithm, subject), xmax);
+     });
 
 template <typename Algorithm, typename Subject, typename X>
   requires bounded_scheme_for<Algorithm, Subject, X>
 [[nodiscard]] constexpr auto bound_via_scheme(Algorithm algorithm,
                                               Subject const &subject,
                                               X const &xmax) {
-  return scheme_error_bound(algorithm, scheme_prepare(algorithm, subject), xmax);
+  return [&]<typename Rep>(Rep &&rep) {
+    using scheme_t = evaluation_scheme<std::remove_cvref_t<Algorithm>>;
+    auto const execution_error = scheme_error_bound(algorithm, rep, xmax);
+    if constexpr (requires {
+                    scheme_t::preparation_error_bound(subject, rep, xmax);
+                  }) {
+      auto const combined = execution_error +
+                            scheme_t::preparation_error_bound(subject, rep,
+                                                              xmax);
+      return inflate_nonnegative_bound(combined, 4);
+    } else {
+      static_assert(scheme_prepare_is_identity<Algorithm, Subject>());
+      return execution_error;
+    }
+  }(scheme_prepare(algorithm, subject));
 }
 
 } // namespace detail
