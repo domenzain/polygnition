@@ -41,6 +41,20 @@ struct polynomial_t : std::array<T, static_cast<std::size_t>(N + 1)> {
     }
     return (*this)[detail::coefficient_storage_index(N, degree_index)];
   }
+
+  template <typename X>
+    requires requires(T coefficient, X x, std::common_type_t<T, X> value) {
+      value = value * x + coefficient;
+    }
+  [[nodiscard]] constexpr auto operator()(X const &x) const {
+    using result_type = std::common_type_t<T, X>;
+    // Seeded Horner, TAOCP vol. 2, §4.6.4, eq. (2) (p. 486).
+    auto value = static_cast<result_type>((*this)[0]);
+    for (std::size_t i = 1; i < this->size(); ++i) {
+      value = value * x + (*this)[i];
+    }
+    return value;
+  }
 };
 
 template <typename T, int N>

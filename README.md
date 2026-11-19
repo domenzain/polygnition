@@ -3,6 +3,13 @@
 `polygnition` is a small, header-only C++23 library for dense polynomials that
 need to disappear into the generated code.
 
+```cpp
+#include <polygnition/poly.hpp>
+
+constexpr auto p = polygnition::polynomial::polynomial_t{2, -3, 1};
+static_assert(p(2) == 3);
+```
+
 Coefficients are stored in mathematical order: `c_n, c_{n-1}, ..., c_0`.
 
 ## Add it to a CMake project

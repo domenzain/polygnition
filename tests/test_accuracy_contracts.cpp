@@ -1,0 +1,17 @@
+#include <boost/ut.hpp>
+#include <cfenv>
+#include <limits>
+#include <polygnition/poly.hpp>
+
+namespace poly = polygnition::polynomial;
+namespace ut = boost::ut;
+
+int main() {
+  ut::test("degree-zero evaluators project coefficients") = [] {
+    auto const p = poly::polynomial_t<double, 0>{7.0};
+    auto const unused = std::numeric_limits<double>::signaling_NaN();
+    std::feclearexcept(FE_ALL_EXCEPT);
+    ut::expect(p(unused) == 7.0);
+    ut::expect((std::fetestexcept(FE_INVALID) & FE_INVALID) == 0);
+  };
+}
