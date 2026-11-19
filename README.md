@@ -344,6 +344,11 @@ static degree and every stored coefficient are part of the representation and
 comparison. Use `poly::same_polynomial(a, b)` when extra stored leading zeros
 should be ignored.
 
+`divide_monic(u, f)` divides by a polynomial whose stored leading coefficient is
+one. It shares the reduction loop with `divide`, but needs no coefficient
+division, so integer, modular, and truncated-series coefficient rings work too.
+Ordinary `divide` retains its field requirement.
+
 Batch evaluation accepts either raw `std::span` buffers or descriptor objects:
 `poly::batch_input(xs)`, `poly::batch_output(out)`,
 `poly::split_complex_input(real, imag)`, and

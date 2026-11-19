@@ -583,6 +583,62 @@ int main() {
     ut::expect(poly::effective_degree(r) < poly::effective_degree(f));
   };
 
+  ut::test("monic_division_over_rings") = [] {
+    constexpr auto u = poly::literal<2, 5, 3, 4>();
+    constexpr auto f = poly::literal<1, 2, 1>();
+    constexpr auto qr = poly::divide_monic(u, f);
+    static_assert(qr.first == poly::literal<2, 1>());
+    static_assert(qr.second == poly::literal<-1, 3>());
+    static_assert(poly::same_polynomial(qr.first * f + qr.second, u));
+    static_assert(std::is_empty_v<decltype(qr.first)>);
+
+    // Truncated series coefficients have no field division. Their
+    // multiplicative identity must be lifted into the constant slot, respecting
+    // the grading.
+    using coefficient = poly::dual<int>;
+    auto const ring_u =
+        poly::polynomial_t{coefficient{2, 0}, coefficient{5, 1},
+                           coefficient{3, 2}, coefficient{4, 3}};
+    auto const ring_f = poly::polynomial_t{coefficient{0, 1}, coefficient{0, 2},
+                                           coefficient{0, 1}};
+    auto const [q, r] = poly::divide_monic(ring_u, ring_f);
+    static_assert(polygnition::closed_ring<coefficient>);
+    static_assert(!poly::field_coefficient<coefficient>);
+    ut::expect(poly::same_polynomial(q * ring_f + r, ring_u));
+
+    // Unsigned arithmetic supplies a ring with zero divisors (modulo 2^32).
+    for (std::uint32_t a = 0; a < 32; ++a) {
+      auto const numerator = poly::polynomial_t{a, 7U - a, a * a, 4U};
+      auto const divisor = poly::polynomial_t{1U, a, 2U};
+      auto const [mq, mr] = poly::divide_monic(numerator, divisor);
+      ut::expect(poly::same_polynomial(mq * divisor + mr, numerator));
+      ut::expect(poly::effective_degree(mr) < poly::effective_degree(divisor));
+    }
+  };
+
+  ut::test("monic_division_identity_and_degree_boundaries") = [] {
+    constexpr auto u = poly::literal<2, 3>();
+    constexpr auto identity = poly::divide_monic(u, poly::literal<1>());
+    static_assert(identity.first == u);
+    static_assert(identity.second == poly::literal<0>());
+    constexpr auto larger = poly::divide_monic(u, poly::literal<1, 2, 3>());
+    static_assert(larger.first == poly::literal<0>());
+    static_assert(larger.second == u);
+    constexpr auto zero =
+        poly::divide_monic(poly::literal<0>(), poly::literal<1, 2>());
+    static_assert(zero.first == poly::literal<0>());
+    static_assert(zero.second == poly::literal<0>());
+  };
+
+  ut::test("monic_division_rejects_nonmonic_divisors") = [] {
+    for (auto leading : {0, 2, -1}) {
+      ut::expect(ut::throws<std::invalid_argument>([&] {
+        (void)poly::divide_monic(poly::polynomial_t{2, 3, 4},
+                                 poly::polynomial_t{leading, 1});
+      }));
+    }
+  };
+
   ut::test("polynomial_division_by_constant") = [] {
     auto constexpr u = poly::polynomial_t{2.0, 5.0, 3.0, 4.0};
     auto constexpr f = poly::polynomial_t{2.0};
