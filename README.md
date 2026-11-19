@@ -117,6 +117,7 @@ struct response_t {
 | `poly::estrin` | Explicit shorter dependency trees by recursively evaluating coefficient pairs in powers of `x²`. |
 | `poly::dorn<K>` | Medium and high-degree floating-point polynomials where extra independent multiply chains expose instruction-level parallelism. |
 | `poly::knuth` | Real-coefficient polynomials evaluated at `std::complex<T>` points. |
+| `poly::knuth_unit_circle` | Real coefficients at an argument the caller knows has unit modulus. |
 | `poly::multivariate_horner` | Polynomials whose coefficients are themselves callable polynomials. |
 
 ## Algebra helpers

@@ -16,6 +16,7 @@ namespace polygnition::polynomial {
 namespace algorithm {
 struct horner_t {};
 struct knuth_t {};
+struct knuth_unit_circle_t {};
 struct multivariate_horner_t {};
 struct estrin_t {};
 template <int K> struct dorn_t {
@@ -26,6 +27,7 @@ template <int K> struct dorn_t {
 
 inline constexpr algorithm::horner_t horner{};
 inline constexpr algorithm::knuth_t knuth{};
+inline constexpr algorithm::knuth_unit_circle_t knuth_unit_circle{};
 inline constexpr algorithm::multivariate_horner_t multivariate_horner{};
 inline constexpr algorithm::estrin_t estrin{};
 template <int K> inline constexpr algorithm::dorn_t<K> dorn{};
@@ -1072,6 +1074,7 @@ dorn_sum(P const &p, Var const &x, Y const &y) {
 
 // TAOCP vol. 2, §4.6.4, eq. (3) (p. 487). For real coefficients at z = x + iy,
 // reduce modulo the conjugate-pair quadratic, then reconstruct p(z) = a*z + b.
+// The unit-circle specialization uses |z|² = 1 in the same tail update.
 template <typename P, typename Component, typename Tail, std::size_t... I>
 [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
 knuth_split_components_indexed(P const &p, Component const &x,
@@ -1136,7 +1139,14 @@ knuth_split_components_unchecked(P const &p, Component const &x,
   } else {
     auto const indices =
         std::make_index_sequence<static_cast<std::size_t>(degree - 1)>{};
-    {
+    if constexpr (UnitNorm) {
+      return knuth_split_components_indexed(
+          p, x, y,
+          [](auto const &a, auto const &coefficient) {
+            return coefficient - a;
+          },
+          indices);
+    } else {
       auto const minus_norm = Component{} - polygnition::fma(x, x, y * y);
       return knuth_split_components_indexed(
           p, x, y,
@@ -1528,6 +1538,12 @@ struct knuth_evaluation_scheme : evaluation_scheme_base<Algorithm> {
 template <>
 struct evaluation_scheme_impl<algorithm::knuth_t>
     : knuth_evaluation_scheme<algorithm::knuth_t, false> {};
+
+// Explicit domain promise: the argument satisfies real(z)² + imag(z)² = 1.
+// Rounded off-circle coordinates introduce a separate model/input error.
+template <>
+struct evaluation_scheme_impl<algorithm::knuth_unit_circle_t>
+    : knuth_evaluation_scheme<algorithm::knuth_unit_circle_t, true> {};
 
 } // namespace detail
 
