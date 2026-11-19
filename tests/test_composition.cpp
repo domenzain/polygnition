@@ -15,6 +15,7 @@ constexpr auto t3 = poly::literal<4, 0, -3, 0>();
 constexpr auto t6 = poly::literal<32, 0, -48, 0, 18, 0, -1>();
 static_assert(t3(t2) == t6 && t2(t3) == t6);
 static_assert(std::is_empty_v<decltype(t3(t2))>);
+static_assert(std::is_empty_v<decltype(poly::evaluate(poly::estrin, t3, t2))>);
 // No operator* or operator-: addition must not demand either operation.
 struct additive {
   int value{};
@@ -41,6 +42,11 @@ template <int N, int M, typename T = int> constexpr bool check_composition() {
     q[i] = (i % 2) + 1;
   auto const composed = p(q);
   static_assert(decltype(composed)::degree == N * M);
+  if (poly::evaluate(poly::estrin, p, q) != composed ||
+      poly::evaluate(poly::dorn<2>, p, q) != composed ||
+      poly::evaluate(poly::dorn<4>, p, q) != composed ||
+      poly::evaluate(poly::dorn<9>, p, q) != composed)
+    return false;
   for (int x : {-1, 0, 1}) {
     if (composed(x) != p(q(x)))
       return false;
@@ -75,7 +81,9 @@ static_assert(decltype(energy)::value_type::degree == 2);
 static_assert(energy(2, 3) == 28);
 static_assert(energy(2)(3) == 28);
 static_assert(t3(energy)(2, 3) == t3(28));
+static_assert(poly::evaluate(poly::estrin, t3, energy) == t3(energy));
 
+static_assert(poly::evaluate(poly::estrin, energy, 2)(3) == 28);
 static_assert(poly::evaluate(poly::dorn<2>, energy, 2)(3) == 28);
 static_assert(poly::same_polynomial(energy(t2, t3),
                                     t2 *t2 + t2 * t3 +
@@ -96,6 +104,7 @@ constexpr auto symbolic_jet = t3(symbolic_seed);
 static_assert(symbolic_jet.coeff(0) == t3);
 static_assert(poly::same_polynomial(symbolic_jet.derivative<1>(),
                                     poly::differentiate(t3)));
+static_assert(poly::evaluate(poly::estrin, t3, symbolic_seed) == symbolic_jet);
 static_assert(poly::evaluate(poly::dorn<2>, t3, symbolic_seed) == symbolic_jet);
 static_assert(poly::same_polynomial(energy(symbolic_seed).coeff(0),
                                     energy(line{1, 0})));

@@ -17,6 +17,7 @@ int main() {
     };
 
     check_real(poly::horner);
+    check_real(poly::estrin);
     check_real(poly::dorn<2>);
   };
 }

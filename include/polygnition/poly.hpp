@@ -14,6 +14,7 @@ namespace polygnition::polynomial {
 namespace algorithm {
 struct horner_t {};
 struct multivariate_horner_t {};
+struct estrin_t {};
 template <int K> struct dorn_t {
   static_assert(K > 1, "Dorn decomposition needs at least two residue classes");
   static constexpr int stride = K;
@@ -22,6 +23,7 @@ template <int K> struct dorn_t {
 
 inline constexpr algorithm::horner_t horner{};
 inline constexpr algorithm::multivariate_horner_t multivariate_horner{};
+inline constexpr algorithm::estrin_t estrin{};
 template <int K> inline constexpr algorithm::dorn_t<K> dorn{};
 
 template <typename T> struct polynomial_subject_traits;
@@ -925,6 +927,35 @@ concept dorn_evaluable_as =
       coefficient_liftable_to<Return, std::remove_cvref_t<Var>> &&
       polynomial_recurrence_accumulator<Return>));
 
+template <typename Return, typename P, typename Var>
+[[nodiscard]] consteval auto estrin_evaluable_as_impl() -> bool {
+  if constexpr (coefficient_polynomial_subject<Return>) {
+    return horner_evaluable_as<Return, P, Var>;
+  } else if constexpr (!horner_evaluable_as<Return, P, Var> ||
+                       !coefficient_liftable_to<Return,
+                                                std::remove_cvref_t<Var>>) {
+    return false;
+  } else {
+    using coefficient_t = polynomial_coefficient_t<P>;
+    using variable_t = Return;
+    constexpr auto degree = polynomial_subject_traits_t<P>::degree;
+
+    if constexpr (degree == 0) {
+      return true;
+    } else {
+      return requires(variable_t const &x) {
+        { x * x } -> std::convertible_to<variable_t>;
+      } && requires(Return accum, variable_t const &raw,
+                    coefficient_t const &coeff) {
+        fma_step<Return>(accum, raw, coeff);
+      };
+    }
+  }
+}
+
+template <typename Return, typename P, typename Var>
+concept estrin_evaluable_as = estrin_evaluable_as_impl<Return, P, Var>();
+
 // Binary powering by squaring and multiplying, TAOCP vol. 2, §4.6.3 (p. 461).
 template <int Exponent, typename Var>
   requires(Exponent > 0)
@@ -1109,6 +1140,47 @@ evaluate_dorn_as(P const &p, Var const &x) {
   }
 }
 
+// Estrin's tree, TAOCP vol. 2, §4.6.4 (p. 488). Pair adjacent blocks and
+// square the argument at each level. Only the reduced blocks materialize.
+// Tuples retain each block's actual degree when composition makes them differ.
+template <std::size_t Count, typename Coefficient, typename Var>
+[[nodiscard]] constexpr auto estrin_blocks(Coefficient coefficient,
+                                           Var const &x) {
+  if constexpr (Count == 1) {
+    return coefficient(std::integral_constant<std::size_t, 0>{});
+  } else {
+    auto const paired = [&]<std::size_t... I>(std::index_sequence<I...>) {
+      if constexpr (Count % 2 == 1)
+        return std::tuple{
+            coefficient(std::integral_constant<std::size_t, 0>{}),
+            polygnition::fma(
+                coefficient(std::integral_constant<std::size_t, 2 * I + 1>{}),
+                x,
+                coefficient(
+                    std::integral_constant<std::size_t, 2 * I + 2>{}))...};
+      else
+        return std::tuple{polygnition::fma(
+            coefficient(std::integral_constant<std::size_t, 2 * I>{}), x,
+            coefficient(std::integral_constant<std::size_t, 2 * I + 1>{}))...};
+    }(std::make_index_sequence<Count / 2>{});
+    if constexpr (Count <= 2)
+      return std::get<0>(paired);
+    else
+      return estrin_blocks<(Count + 1) / 2>(
+          [&](auto index) -> decltype(auto) {
+            return std::get<index.value>(paired);
+          },
+          x *x);
+  }
+}
+
+template <typename Return, typename P, typename Var>
+[[nodiscard]] constexpr auto estrin_eval_as(P const &p, Var const &x) {
+  return estrin_blocks<polynomial_subject_traits_t<P>::degree + 1>(
+      [&](auto index) { return lift_coefficient<Return>(p[index.value]); },
+      recurrence_variable<Return>(x));
+}
+
 template <typename Algorithm>
 using evaluation_scheme = ::polygnition::polynomial::evaluation_scheme<Algorithm>;
 
@@ -1234,6 +1306,17 @@ struct evaluation_scheme_impl<algorithm::dorn_t<K>>
   [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE static constexpr auto
   eval(P const &p, Var const &x) {
     return evaluate_dorn_as<K, Compute>(p, x);
+  }
+};
+
+template <>
+struct evaluation_scheme_impl<algorithm::estrin_t>
+    : evaluation_scheme_base<algorithm::estrin_t> {
+  template <typename Compute, typename P, typename Var>
+    requires estrin_evaluable_as<Compute, P, Var>
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE static constexpr auto
+  eval(P const &p, Var const &x) {
+    return estrin_eval_as<Compute>(p, x);
   }
 };
 

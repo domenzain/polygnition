@@ -85,6 +85,11 @@ static_assert(!can_call_explicit<poly::algorithm::dorn_t<2>,
 static_assert(!can_call_explicit<poly::algorithm::dorn_t<2>,
                                  multiply_only_polynomial_t,
                                  multiply_only_argument>);
+static_assert(!can_call_explicit<poly::algorithm::estrin_t,
+                                 scalar_quadratic_t, unsupported_argument>);
+static_assert(!can_call_explicit<poly::algorithm::estrin_t,
+                                 multiply_only_polynomial_t,
+                                 multiply_only_argument>);
 static_assert(!can_call_explicit<poly::algorithm::multivariate_horner_t,
                                  scalar_quadratic_t, double, double>);
 static_assert(!can_call_explicit<poly::algorithm::multivariate_horner_t,

@@ -383,6 +383,61 @@ int main() {
                   14.5);
   };
 
+  ut::test("Estrin doubles the argument power at each pairing level") = [] {
+    constexpr auto p = poly::polynomial_t<factor_trace, 15>{};
+    constexpr auto x = factor_trace{1};
+    constexpr auto powers = (1u << 1) | (1u << 2) | (1u << 4) | (1u << 8);
+    static_assert(poly::evaluate(poly::estrin, p, x).factors == powers);
+  };
+
+  ut::test("estrin_static_pack_matches_horner") = [] {
+    constexpr auto p = poly::literal<4.0, -3.0, 2.0, -1.0>();
+    constexpr auto x = 2.0;
+
+    static_assert(poly::evaluate(poly::estrin, p, x) ==
+                  poly::evaluate(poly::horner, p, x));
+  };
+
+  ut::test("estrin_runtime_coefficients_match_horner") = [] {
+    auto const p = poly::polynomial_t{1.0, -2.0, 3.0, -4.0, 5.0, -6.0};
+    auto const xs = std::array{-2.0, -0.5, 0.0, 0.75, 3.0};
+
+    for (auto const x : xs) {
+      auto const got = poly::evaluate(poly::estrin, p, x);
+      auto const expected = poly::evaluate(poly::horner, p, x);
+      ut::expect(ut::approx(got, expected, 1e-12));
+    }
+  };
+
+  ut::test("estrin_complex_matches_horner") = [] {
+    auto const p = poly::polynomial_t{std::complex<double>{1.0, 2.0},
+                                      std::complex<double>{-3.0, 0.5},
+                                      std::complex<double>{4.0, -1.0},
+                                      std::complex<double>{2.0, 0.0}};
+    auto const z = std::complex<double>{0.25, -0.75};
+    auto const got = poly::evaluate(poly::estrin, p, z);
+    auto const expected = poly::evaluate(poly::horner, p, z);
+
+    ut::expect(ut::approx(got.real(), expected.real(), 1e-12));
+    ut::expect(ut::approx(got.imag(), expected.imag(), 1e-12));
+  };
+
+  ut::test("estrin_taylor_argument_matches_horner") = [] {
+    constexpr auto square = poly::literal<1., 0., 0.>();
+    constexpr auto wide = poly::dual<float>{1.f, 0x1p80f};
+    constexpr auto from_square = poly::evaluate(poly::estrin, square, wide);
+    static_assert(from_square.coeff(0) == 0x1p160 && from_square.coeff(1) == 0x1p81);
+
+    auto constexpr p = poly::literal<4.0, -3.0, 2.0, -1.0>();
+    auto constexpr x = poly::dual<double>{1.0, 2.0};
+    auto constexpr got = poly::evaluate(poly::estrin, p, x);
+    auto constexpr expected = poly::evaluate(poly::horner, p, x);
+
+    static_assert(got == expected);
+    static_assert(got.derivative<0>() == 23.0);
+    static_assert(got.derivative<1>() == 38.0);
+  };
+
   ut::test("horner_uint32_modular_degree4") = [] {
     constexpr auto N = 4;
     auto const p = poly::polynomial_t<uint32_t, N>{

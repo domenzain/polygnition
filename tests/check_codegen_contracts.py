@@ -125,6 +125,7 @@ def check(args, build_dir: Path):
         assembly, "polygnition_codegen_static_bridge_degree20")
     dorn2_degree20 = function_body(assembly, "polygnition_codegen_dorn2_degree20")
     dorn6_degree48 = function_body(assembly, "polygnition_codegen_dorn6_degree48")
+    estrin_degree20 = function_body(assembly, "polygnition_codegen_estrin_degree20")
 
     reject(r"\b(call|j[a-z]+)\b", automatic_degree12,
            "automatic low-degree Horner evaluation should be straight-line code")
@@ -136,6 +137,10 @@ def check(args, build_dir: Path):
             raise AssertionError(f"explicit {name} evaluation did not lower to FMA chains")
         reject(r"\b(call|j[a-z]+)\b", body,
                f"explicit {name} evaluation should be straight-line code")
+    if count_fma(estrin_degree20) < 6:
+        raise AssertionError("explicit Estrin evaluation did not lower to FMA chains")
+    reject(r"\b(call|j[a-z]+)\b", estrin_degree20,
+           "explicit Estrin evaluation should be straight-line code")
 
 
 def main():

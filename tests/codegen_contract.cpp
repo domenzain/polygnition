@@ -59,6 +59,12 @@ polygnition_codegen_dorn6_degree48(double x) {
   return poly::evaluate(poly::dorn<6>, p, x);
 }
 
+extern "C" [[gnu::noinline, gnu::used]] double
+polygnition_codegen_estrin_degree20(double x) {
+  constexpr auto p = make_literal<20>();
+  return poly::evaluate(poly::estrin, p, x);
+}
+
 int main() {
   double const xs[6]{-1.25, -0.5, 0.0, 0.25, 0.875, 1.5};
   for (auto const x : xs) {
@@ -85,6 +91,10 @@ int main() {
     if (!close_relative(polygnition_codegen_dorn6_degree48(x), horner_degree48,
                         1e-12)) {
       return 6;
+    }
+    if (!close_relative(polygnition_codegen_estrin_degree20(x), horner_degree20,
+                        1e-12)) {
+      return 7;
     }
   }
   return 0;
