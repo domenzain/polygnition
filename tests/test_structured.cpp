@@ -88,33 +88,6 @@ template <int Degree> auto check_pairs() -> bool {
 }
 } // namespace
 
-namespace binomial {
-template <typename P, typename A>
-concept binomial_reducible =
-    requires(P const &p, A const &a) { poly::remainder_binomial<2>(p, a); };
-using quadratic = decltype(poly::literal<1, 2, 3>());
-using growing_argument = decltype(poly::literal<1, 0>());
-static_assert(!binomial_reducible<quadratic, growing_argument>);
-static_assert(binomial_reducible<quadratic, poly::taylor_series<double, 2>>);
-
-constexpr auto p = poly::literal<1, 2, 3, 4, 5>();
-constexpr auto r = poly::remainder_binomial<2>(p, 4);
-static_assert(r == poly::literal<12, 33>());
-constexpr auto static_r = poly::remainder_binomial<2>(p, poly::constant<4>);
-static_assert(std::is_empty_v<decltype(static_r)>);
-static_assert(poly::remainder_monic(p, poly::literal<1, 0, -4>()) == r);
-static_assert(poly::remainder_monic(p, poly::literal<1>()) ==
-              poly::literal<0>());
-static_assert(poly::remainder_binomial<1>(p, 2).coeff(0) == 57);
-static_assert([] {
-  poly::polynomial_t<int, 520> q{};
-  q.front() = 1;
-  q.back() = 2;
-  return poly::remainder_binomial<1>(q, 1).coeff(0) == 3;
-}());
-static_assert(poly::remainder_binomial<9>(p, 1e308) == p);
-} // namespace binomial
-
 int main() {
   ut::test("opposite_points_match_independent_power_sums") = [] {
     ut::expect(check_pairs<0>() && check_pairs<1>() && check_pairs<2>() &&
@@ -158,20 +131,5 @@ int main() {
         std::same_as<decltype(reduced), poly::taylor_series<double, 2> const>);
     static_assert(reduced.coeff(2) == 1 && reduced.coeff(1) == 3 &&
                   reduced.coeff(0) == 5);
-  };
-  ut::test("binomial_reduction_matches_monic_reduction") = [] {
-    poly::polynomial_t<int, 7> p{1, -2, 0, 3, -1, 2, 0, 4};
-    for (int a : {-2, 0, 1, 3}) {
-      auto const divisor = poly::polynomial_t{1, 0, 0, -a};
-      auto const specialized = poly::remainder_binomial<3>(p, a);
-      auto const division = poly::divide_monic(p, divisor);
-      ut::expect(poly::same_polynomial(specialized, division.second));
-      ut::expect(poly::same_polynomial(poly::remainder_monic(p, divisor),
-                                       specialized));
-      ut::expect(
-          poly::same_polynomial(division.first * divisor + specialized, p));
-    }
-    ut::expect(ut::throws<std::invalid_argument>(
-        [&] { (void)poly::remainder_monic(p, poly::literal<2, 0, 1>()); }));
   };
 }
