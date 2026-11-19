@@ -19,7 +19,8 @@ polygnition_add_benchmark(composition_probe)
 polygnition_add_benchmark(option_stress_probe)
 polygnition_add_benchmark(taocp_strategy_probe)
 polygnition_add_benchmark(toolbox_landscape)
-set_target_properties(toolbox_landscape PROPERTIES EXCLUDE_FROM_ALL TRUE)
+polygnition_add_benchmark(toolbox_accuracy)
+set_target_properties(toolbox_landscape toolbox_accuracy PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
 if (POLYGNITION_FULL_BATCH_THROUGHPUT_SWEEP)
   target_compile_definitions(batch_throughput_probe PRIVATE

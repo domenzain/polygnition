@@ -1,0 +1,20 @@
+dataset,field,value
+all,source,benchmark/toolbox_accuracy.cpp
+all,compiler,gcc 15.2.0
+all,reference_precision,long double
+all,reference_digits,64
+all,reference_max_digits10,21
+all,relative_error,NaN is emitted when reference is exactly zero
+all,scaled_forward_error,abs_error/max(abs(reference);reference_floor); zero denominator maps 0->0 and nonzero->inf
+all,reference_floor,root=64*epsLD*abs(reference); geometric=2*Terms*epsLD*sum_abs_terms
+all,error_bound,public polygnition evaluation bound where available
+repeated_root,reference,(x-1)^degree evaluated in long double after x is rounded to row type
+repeated_root,condition_proxy,sum(abs(c_j*x^j))/abs(p(x)); infinity at root
+repeated_root,centered_horner,public Horner on y=x-1 and y^degree; condition proxy is one away from root
+repeated_root,promise_status,evaluation bound covers stored coefficients and evaluation only
+newton_shifted,reference,1+t+t^3 with t=(rounded x)-1000000 evaluated in long double
+newton_shifted,condition_proxy,basis term sum divided by reference; basis-specific
+newton_shifted,promise_status,expanded bound does not cover interpolation or coefficient conversion error
+geometric_sum,reference,long-double iterative sum of rounded x powers
+geometric_sum,condition_proxy,sum(abs(x^j))/abs(sum); infinity at zero reference
+geometric_sum,promise_status,quotient and geometric_sum have no public error bound in this dataset

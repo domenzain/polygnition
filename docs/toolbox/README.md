@@ -50,6 +50,43 @@ relative plots. Its size is a measurement of this compiled batch path, not a
 prediction from multiplication counts; the plots do not identify its compiler
 or scheduling cause. The unit-circle strategy keeps a much lower cost there.
 
+## Representation controls cancellation
+
+![Accuracy of expanded versus centered repeated-root polynomials](figures/conditioning.svg)
+
+For `p(x) = (x - 1)^N`, the expanded binomial coefficients are exactly representable
+at these degrees. Their evaluation near one still subtracts large nearly equal
+terms to produce a tiny result. Rearranging the dependency tree can change where
+accuracy is lost; compensated Horner can postpone the loss. Evaluating `y^N` at
+`y = x - 1` avoids that expanded-basis cancellation using ordinary Horner.
+
+The reference uses the **represented input**, not an ideal decimal input. The
+sampled nonzero offsets are binary powers; their factored reference values fit
+in long double. Samples at the exact root have undefined relative error and are
+omitted. The shaded float region has no representable input strictly between one
+and the next float. Centering also has a range limit: high-degree float results
+can underflow to zero, so even the centered curve can eventually lose every
+relative digit. The chart caps displayed digits at the type precision and
+respects the reference floor; a capped curve does not establish correct rounding
+for arbitrary inputs.
+
+![Retained Newton form and division-free geometric sums](figures/representations.svg)
+
+The shifted cubic is `1 + t + t^3`, with `t = x - 1,000,000`. Keeping its Newton
+nodes retains small local differences. Expanding first produces large
+coefficients that lose information when rounded; compensated evaluation then
+accurately evaluates a polynomial that has already changed. The error here is
+against the original shifted cubic. The exported evaluation bounds cover the
+stored representation, **not** interpolation or expansion error.
+
+For `1 + x + ... + x^255`, the direct quotient `(x^256 - 1)/(x - 1)` introduces
+cancellation near one and becomes `0/0` at one. `geometric_sum<256>` combines a
+power and a sum by binary decomposition without division. Horner is also stable
+on these positive inputs; this accuracy chart does not claim that the binary sum
+always has smaller error. Values below the long-double reference floor are
+plotted at that floor. The quotient probe forms its numerator power by repeated
+multiplication, so changing the power implementation can change its curve.
+
 ## Reproduce the figures
 
 Run `uv run --with matplotlib python benchmark/plot_toolbox.py` to redraw the checked-in measurements.

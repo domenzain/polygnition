@@ -156,7 +156,88 @@ def throughput(data, output):
     save(fig, output, "throughput")
 
 
-FIGURES = {f.__name__: f for f in [performance, throughput]}
+def conditioning(data, output):
+    values = rows(data / "accuracy" / "repeated_root.csv")
+    algorithms = ["horner", "estrin", "dorn2", "compensated", "centered_horner"]
+    fig, axes = plt.subplots(2, 3, figsize=(13.6, 9))
+    fig.subplots_adjust(left=0.075, right=0.97, top=0.76, bottom=0.16, wspace=0.23, hspace=0.39)
+    for i, dtype in enumerate(("float", "double")):
+        cap = -math.log10(np.finfo(np.float32 if dtype == "float" else np.float64).eps)
+        for j, degree in enumerate((4, 8, 16)):
+            ax = axes[i, j]
+            for algorithm in algorithms:
+                subset = [r for r in values if r["type"] == dtype and int(r["degree"]) == degree
+                          and r["algorithm"] == algorithm and number(r, "delta") > 0]
+                unique = {number(r, "delta"): r for r in subset}
+                xs = sorted(unique, reverse=True)
+                ys = []
+                for x in xs:
+                    r = unique[x]
+                    relative = number(r, "relative_error")
+                    floor = number(r, "reference_floor") / abs(number(r, "reference"))
+                    ys.append(max(0, min(cap, -math.log10(max(relative, floor, 1e-300)))))
+                ax.plot(xs, ys, color=COLORS[algorithm], label=LABELS[algorithm],
+                        linestyle="--" if algorithm == "centered_horner" else "-", linewidth=1.7)
+            ax.set(xscale="log", xlim=(0.3, 1e-16), ylim=(-0.3, cap+0.6),
+                   title=f"N = {degree} · {'float32' if i == 0 else 'float64'}")
+            if dtype == "float":
+                ax.axvspan(1e-16, np.finfo(np.float32).eps, color=GRID, alpha=0.7, zorder=-1)
+                ax.text(2e-12, cap*0.45, "No representable x > 1", rotation=0, ha="center", color=MUTED, fontsize=9)
+            ax.set_xticks([1e-2, 1e-6, 1e-10, 1e-14])
+            ax.grid(True, which="major")
+            if j == 0:
+                ax.set_ylabel("Correct relative digits (capped)")
+            if i == 1:
+                ax.set_xlabel("Distance x − 1 → approaching the root")
+    handles = [Line2D([], [], color=COLORS[a], label=LABELS[a],
+                      linestyle="--" if a == "centered_horner" else "-") for a in algorithms]
+    legend(fig, handles, columns=5, y=0.853)
+    title(fig, "A better representation can beat more careful arithmetic",
+          "The same polynomial (x − 1)ᴺ, evaluated in its expanded coefficients or as a monomial after centering x.",
+          "Values use the actual rounded input. Digits = −log₁₀(relative error), capped at −log₁₀ ε and the reference precision.\n"
+          "Zero digits means relative error ≥ 1. At the exact root relative error is undefined, so those samples are omitted.")
+    save(fig, output, "conditioning")
+
+
+def representations(data, output):
+    newton = rows(data / "accuracy" / "newton_shifted.csv")
+    geometric = rows(data / "accuracy" / "geometric_sum.csv")
+    fig, axes = plt.subplots(1, 2, figsize=(13, 6.7))
+    fig.subplots_adjust(left=0.085, right=0.97, top=0.77, bottom=0.22, wspace=0.35)
+    methods = ["newton_native", "expanded_horner", "expanded_compensated"]
+    for method in methods:
+        subset = sorted([r for r in newton if r["type"] == "double" and r["method"] == method],
+                        key=lambda r: number(r, "x"))
+        axes[0].plot([number(r, "x")-1e6 for r in subset], [number(r, "abs_error") for r in subset],
+                     color=COLORS[method], label=LABELS[method], linewidth=1.5)
+    axes[0].set(yscale="symlog", title="Keep the shifted cubic in its Newton basis",
+                xlabel="Local coordinate t = x − 1,000,000", ylabel="Absolute error against 1 + t + t³")
+    axes[0].set_yscale("symlog", linthresh=1e-15)
+    axes[0].set_yticks([0, 1e-15, 1e-12, 1e-9, 1e-6, 1e-3, 1, 1e3])
+    axes[0].legend(fontsize=9)
+    for method in ["geometric_sum", "horner", "quotient"]:
+        subset = [r for r in geometric if r["type"] == "double" and int(r["terms"]) == 256
+                  and r["method"] == method and 1 < number(r, "x") <= 1.25]
+        unique = {number(r, "x")-1: r for r in subset}
+        xs = sorted(unique, reverse=True)
+        ys = [max(number(unique[x], "relative_error"), number(unique[x], "reference_floor") /
+                  abs(number(unique[x], "reference")), 1e-20) for x in xs]
+        axes[1].plot(xs, ys, color=COLORS[method],
+                     label=LABELS[method], marker=".", markersize=4)
+    axes[1].set(xscale="log", yscale="log", title="Geometric sums near one",
+                xlabel="Represented distance x − 1", ylabel="Relative error · 256 terms")
+    axes[1].invert_xaxis()
+    axes[1].legend(fontsize=9)
+    for ax in axes:
+        ax.grid(True, which="major")
+    title(fig, "Retain the useful structure before choosing a recurrence",
+          "Coordinate centering and a division-free sum are reusable transformations, not special cases inside every evaluator.",
+          "Left: total error includes rounding introduced by expansion; compensation cannot recover lost coefficients. Zero lies on the axis.\n"
+          "Right: values below the long-double reference floor sit at that floor. At x=1 the quotient is 0/0; the geometric sum is exactly 256.")
+    save(fig, output, "representations")
+
+
+FIGURES = {f.__name__: f for f in [performance, throughput, conditioning, representations]}
 
 
 def main():
