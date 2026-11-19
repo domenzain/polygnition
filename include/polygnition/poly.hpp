@@ -1,4 +1,5 @@
 #pragma once
+#include "polygnition/detail/motzkin.hpp"
 #include "polygnition/util.hpp"
 #include <algorithm>
 #include <array>
@@ -17,6 +18,7 @@ namespace algorithm {
 struct horner_t {};
 struct knuth_t {};
 struct knuth_unit_circle_t {};
+struct motzkin_t {};
 struct multivariate_horner_t {};
 struct estrin_t {};
 template <int K> struct dorn_t {
@@ -28,6 +30,7 @@ template <int K> struct dorn_t {
 inline constexpr algorithm::horner_t horner{};
 inline constexpr algorithm::knuth_t knuth{};
 inline constexpr algorithm::knuth_unit_circle_t knuth_unit_circle{};
+inline constexpr algorithm::motzkin_t motzkin{};
 inline constexpr algorithm::multivariate_horner_t multivariate_horner{};
 inline constexpr algorithm::estrin_t estrin{};
 template <int K> inline constexpr algorithm::dorn_t<K> dorn{};
@@ -66,7 +69,8 @@ template <typename... T>
   requires common_with_all<T...>
 using common_with_all_t = std::common_type_t<std::remove_cvref_t<T>...>;
 
-} // namespace detail
+template <typename P> struct native_algorithm { static constexpr auto value = horner; };
+}
 
 struct evaluate_t {
   template <typename P, typename X, typename Y, typename... Rest>
@@ -79,12 +83,12 @@ struct evaluate_t {
 
   template <typename P, typename... Vars>
     requires requires(evaluate_t const &self, P const &p, Vars &&...vars) {
-      polygnition::tag_invoke(self, horner, p,
+      polygnition::tag_invoke(self, detail::native_algorithm<std::remove_cvref_t<P>>::value, p,
                               std::forward<Vars>(vars)...);
     }
   [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
   operator()(P const &p, Vars &&...vars) const {
-    return polygnition::tag_invoke(*this, horner, p,
+    return polygnition::tag_invoke(*this, detail::native_algorithm<std::remove_cvref_t<P>>::value, p,
                                    std::forward<Vars>(vars)...);
   }
 
@@ -216,6 +220,7 @@ enum class subject_kind : unsigned {
   any,
   ring_polynomial,
   graded_series,
+  preprocessed_evaluatable,
 };
 
 struct extend_grading {
@@ -248,7 +253,8 @@ struct polynomial_subject_defaults {
 
 } // namespace detail
 
-using detail::extend_grading, detail::polynomial_subject_defaults, detail::storage_category,
+using detail::extend_grading,
+    detail::polynomial_subject_defaults, detail::storage_category,
     detail::subject_kind, detail::truncate_grading;
 
 template <typename T, int N>
@@ -287,6 +293,8 @@ concept polynomial_subject = requires {
 template <typename T>
 concept coefficient_polynomial_subject =
     polynomial_subject<T> &&
+    polynomial_subject_traits_t<T>::kind !=
+        subject_kind::preprocessed_evaluatable &&
     polynomial_subject_traits_t<T>::degree >= 0 &&
     std::ranges::random_access_range<std::remove_cvref_t<T> const> &&
     std::ranges::sized_range<std::remove_cvref_t<T> const> &&
@@ -384,6 +392,29 @@ template <polynomial_t P>
 [[nodiscard]] consteval auto representable_degree(int degree) -> int {
   return degree < 0 ? 0 : degree;
 }
+template <typename P>
+[[nodiscard]] consteval auto motzkin_polynomial_is_preprocessable() -> bool {
+  using polynomial_type = std::remove_cvref_t<P>;
+  if constexpr (!coefficient_polynomial_subject<polynomial_type>) {
+    return false;
+  } else {
+    using traits = polynomial_subject_traits_t<polynomial_type>;
+    if constexpr (traits::degree != 4 ||
+                  !std::floating_point<typename traits::coefficient_type>) {
+      return false;
+    } else if constexpr (static_polynomial_subject<polynomial_type>) {
+      using coeff_type = typename traits::coefficient_type;
+      return static_operand_polynomial<polynomial_type>()[0] != coeff_type{};
+    } else {
+      return true;
+    }
+  }
+}
+
+template <typename P>
+inline constexpr bool motzkin_polynomial_is_preprocessable_v =
+    motzkin_polynomial_is_preprocessable<P>();
+
 template <typename T> concept executable_algorithm = true;
 
 template <typename T> struct value_shape {
@@ -969,6 +1000,14 @@ struct subject_eval_result<P, Var, void>
               std::make_index_sequence<
                   polynomial_subject_traits_t<P>::degree>{}))> {};
 
+// Prepared representations retain the source degree and coefficient algebra.
+template <typename P, typename Var>
+  requires polynomial_subject<P> && (!coefficient_polynomial_subject<P>)
+struct subject_eval_result<P, Var, void>
+    : subject_eval_result<polynomial_t<polynomial_coefficient_t<P>,
+                                       polynomial_subject_traits_t<P>::degree>,
+                          Var> {};
+
 template <typename Return>
 concept polynomial_recurrence_accumulator =
     std::default_initializable<Return> &&
@@ -1310,6 +1349,67 @@ template <typename P>
   return detail::effective_degree_from_coefficients(p, degree);
 }
 
+// preprocessed Motzkin coefficients for degree-4 monic normalization
+template <typename T>
+  requires std::floating_point<T>
+struct motzkin_preprocessed_t
+    : evaluatable_interface<motzkin_preprocessed_t<T>> {
+  using value_type = T;
+
+  T leading{};
+  T beta0{};
+  T beta1{};
+  T beta2{};
+  T beta3{};
+};
+
+namespace detail {
+template <typename T> struct native_algorithm<motzkin_preprocessed_t<T>> { static constexpr auto value = motzkin; };
+}
+
+template <typename T>
+struct polynomial_subject_traits<motzkin_preprocessed_t<T>>
+    : polynomial_subject_defaults<T, 4,
+                                  storage_category::runtime,
+                                  subject_kind::preprocessed_evaluatable> {
+};
+
+namespace detail {
+template <typename T>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+preprocess_motzkin_coeffs(T const &leading, T const &c3, T const &c2,
+                          T const &c1, T const &c0) {
+  auto const beta = motzkin_beta_chain(leading, c3, c2, c1, c0);
+  return motzkin_preprocessed_t<T>{{}, beta.leading, beta.beta0, beta.beta1,
+                                  beta.beta2, beta.beta3};
+}
+
+} // namespace detail
+
+template <typename P>
+  requires detail::motzkin_polynomial_is_preprocessable_v<P>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+preprocess_motzkin(P const &p) {
+  return detail::preprocess_motzkin_coeffs(p[0], p[1], p[2], p[3], p[4]);
+}
+
+namespace detail {
+// Evaluate the adapted quartic of TAOCP vol. 2, §4.6.4, eq. (9) (p. 490).
+template <typename Compute, typename T, typename Var>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+evaluate_motzkin_as(motzkin_preprocessed_t<T> const &pre, Var const &x) {
+  auto const xc = recurrence_variable<Compute>(x);
+  auto const b0 = lift_coefficient<Compute>(pre.beta0);
+  auto const b1 = lift_coefficient<Compute>(pre.beta1);
+  auto const b2 = lift_coefficient<Compute>(pre.beta2);
+  auto const b3 = lift_coefficient<Compute>(pre.beta3);
+  auto const lead = lift_coefficient<Compute>(pre.leading);
+
+  auto const y = polygnition::fma(xc + b0, xc, b1);
+  return polygnition::fma(y + xc + b2, y, b3) * lead;
+}
+} // namespace detail
+
 // TAOCP vol. 2, §4.6.4, eq. (4) and its kth-order extension (pp. 487–488).
 // P(x) = Σᵢ xⁱ Pᵢ(xᴷ), where Pᵢ holds coefficients with degree ≡ i mod K.
 namespace detail {
@@ -1507,6 +1607,35 @@ struct evaluation_scheme_impl<algorithm::estrin_t>
   eval(P const &p, Var const &x) {
     return estrin_eval_as<Compute>(p, x);
   }
+};
+
+template <>
+struct evaluation_scheme_impl<algorithm::motzkin_t>
+    : evaluation_scheme_base<algorithm::motzkin_t, false> {
+
+  template <typename P>
+    requires motzkin_polynomial_is_preprocessable_v<std::remove_cvref_t<P>>
+  [[nodiscard]] static constexpr auto prepare(algorithm::motzkin_t, P &&p) {
+    constexpr auto kernel = []<typename Value>(Value const &value) {
+      return ::polygnition::polynomial::preprocess_motzkin(value);
+    };
+    return constexpr_lifted<kernel>(p);
+  }
+
+  template <typename T>
+  [[nodiscard]] static constexpr auto prepare(
+      algorithm::motzkin_t, motzkin_preprocessed_t<T> const &pre) noexcept
+      -> motzkin_preprocessed_t<T> const & {
+    return pre;
+  }
+
+  template <typename Compute, typename T, typename Var>
+    requires std::floating_point<T>
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE static constexpr auto
+  eval(motzkin_preprocessed_t<T> const &pre, Var const &x) {
+    return evaluate_motzkin_as<Compute>(pre, x);
+  }
+
 };
 
 template <typename Algorithm, bool UnitNorm>

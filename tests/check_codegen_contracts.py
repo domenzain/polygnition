@@ -120,6 +120,10 @@ def check(args, build_dir: Path):
            "compile-time composition should leave only straight-line evaluation")
     if instruction_mnemonics(composed) != instruction_mnemonics(literal):
         raise AssertionError("composition no longer matches literal instruction shape")
+    static_motzkin = function_body(assembly, "polygnition_codegen_static_motzkin")
+    algebra_static_motzkin = function_body(
+        assembly, "polygnition_codegen_algebra_static_motzkin")
+    runtime_motzkin = function_body(assembly, "polygnition_codegen_runtime_motzkin")
     automatic_degree12 = function_body(assembly, "polygnition_codegen_automatic_degree12")
     complex_coeff_real_horner = function_body(
         assembly, "polygnition_codegen_complex_coeff_real_horner")
@@ -131,6 +135,15 @@ def check(args, build_dir: Path):
     dorn6_degree48 = function_body(assembly, "polygnition_codegen_dorn6_degree48")
     estrin_degree20 = function_body(assembly, "polygnition_codegen_estrin_degree20")
 
+    reject(r"\b(v?divs[sd]|divs[sd]|call)\b", static_motzkin,
+           "static Motzkin coefficients regressed to runtime preprocessing")
+    reject(r"\b(v?divs[sd]|divs[sd]|call|j[a-z]+)\b", algebra_static_motzkin,
+           "algebra-built static Motzkin regressed to runtime work")
+    if instruction_mnemonics(algebra_static_motzkin) != instruction_mnemonics(static_motzkin):
+        raise AssertionError(
+            "algebra-built static quartic no longer matches direct literal instruction shape")
+    require(r"\bv?divsd\b", runtime_motzkin,
+            "runtime Motzkin preprocessing should still contain the coefficient division")
     reject(r"\b(call|j[a-z]+)\b", automatic_degree12,
            "automatic low-degree Horner evaluation should be straight-line code")
     if count_fma(complex_coeff_real_horner) < 6:

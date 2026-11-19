@@ -135,6 +135,11 @@ constexpr polygnition::test::read_only_line line_view{};
 static_assert(poly::differentiate(line_view) == poly::literal<3.>());
 static_assert(-line_view == poly::literal<-3., -1.>());
 
+template <typename Preprocessed, typename X>
+concept can_call_preprocessed =
+    poly::automatically_evaluatable<Preprocessed, X>;
+
+struct unsupported_preprocessed_argument {};
 struct fma_only_value {
   double value{};
 
@@ -212,6 +217,10 @@ constexpr auto extensible_complex_fma = polygnition::fma(
 static_assert(extensible_complex_fma.real().value == 0.0);
 static_assert(extensible_complex_fma.imag().value == 16.0);
 
+static_assert(can_call_preprocessed<poly::motzkin_preprocessed_t<double>,
+                                    double>);
+static_assert(!can_call_preprocessed<poly::motzkin_preprocessed_t<double>,
+                                     unsupported_preprocessed_argument>);
 } // namespace
 
 int main() {
@@ -285,6 +294,56 @@ int main() {
     constexpr auto line = poly::literal<1.0, 0.0>();
     static_assert(poly::evaluate(poly::dorn<4>, line, 1e200) == 1e200);
     ut::expect(ut::approx(got, expected, 1e-12));
+  };
+
+  ut::test("motzkin_preprocessed_double") = [] {
+    // p(x) = 1·x⁴ + 2·x³ + 3·x² + 4·x + 5
+    constexpr auto N = 4;
+    auto const p = dev::iota_poly<double, N>(); // {1,2,3,4,5} ≡ c₄..c₀
+    auto const x = 1.25;
+    auto const expected = poly::evaluate(poly::horner, p, x);
+    auto const pre = poly::preprocess_motzkin(p);
+    auto const got = poly::evaluate(poly::motzkin, pre, x);
+    ut::expect(ut::approx(got, expected, 1e-12));
+  };
+
+  ut::test("motzkin_static_pack_uses_same_value") = [] {
+    constexpr auto p = poly::literal<1.0, 2.0, 3.0, 4.0, 5.0>();
+    auto const x = 1.25;
+    auto const expected = poly::evaluate(poly::horner, p, x);
+    auto const got = poly::evaluate(poly::motzkin, p, x);
+    ut::expect(ut::approx(got, expected, 1e-12));
+  };
+
+  ut::test("motzkin_handles_non_monic_coefficients") = [] {
+    constexpr auto p = poly::literal<2.0, -5.0, 7.0, -11.0, 13.0>();
+    auto const xs = std::array{-2.0, -0.5, 0.0, 0.75, 3.0};
+    for (auto const x : xs) {
+      auto const expected = poly::evaluate(poly::horner, p, x);
+      auto const pre = poly::preprocess_motzkin(p);
+      auto const got = poly::evaluate(poly::motzkin, pre, x);
+      ut::expect(ut::approx(got, expected, 1e-10));
+    }
+  };
+
+  ut::test("motzkin_rejects_zero_leading_coefficient") = [] {
+    auto const p = poly::polynomial_t{0.0, 1.0, -2.0, 3.0, -4.0};
+    auto preprocess_threw = false;
+    auto evaluate_threw = false;
+
+    try {
+      (void)poly::preprocess_motzkin(p);
+    } catch (std::invalid_argument const &) {
+      preprocess_threw = true;
+    }
+    try {
+      (void)poly::evaluate(poly::motzkin, p, 0.25);
+    } catch (std::invalid_argument const &) {
+      evaluate_threw = true;
+    }
+
+    ut::expect(preprocess_threw);
+    ut::expect(evaluate_threw);
   };
 
   ut::test("Dorn folds each residue class at the stride power") = [] {

@@ -118,6 +118,7 @@ struct response_t {
 | `poly::dorn<K>` | Medium and high-degree floating-point polynomials where extra independent multiply chains expose instruction-level parallelism. |
 | `poly::knuth` | Real-coefficient polynomials evaluated at `std::complex<T>` points. |
 | `poly::knuth_unit_circle` | Real coefficients at an argument the caller knows has unit modulus. |
+| `poly::motzkin` | Degree-4 floating-point polynomials with a non-zero leading coefficient, especially static quartics whose constexpr cancellation estimate is safe or runtime quartics preprocessed once with `poly::preprocess_motzkin`. |
 | `poly::multivariate_horner` | Polynomials whose coefficients are themselves callable polynomials. |
 
 ## Algebra helpers

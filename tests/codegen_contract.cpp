@@ -25,10 +25,39 @@ polygnition_codegen_literal_chebyshev(double x) {
                         x);
 }
 
+[[nodiscard]] constexpr auto make_algebra_static_quartic() {
+  constexpr auto x = poly::literal<1.0, 0.0>();
+  return (((poly::literal<2.0>() * x + poly::literal<-5.0>()) * x +
+           poly::literal<7.0>()) *
+              x +
+          poly::literal<-11.0>()) *
+             x +
+         poly::literal<13.0>();
+}
+
 [[nodiscard]] auto close_relative(double a, double b, double tolerance)
     -> bool {
   auto const scale = std::max(1.0, std::max(std::abs(a), std::abs(b)));
   return std::abs(a - b) <= tolerance * scale;
+}
+
+extern "C" [[gnu::noinline, gnu::used]] double
+polygnition_codegen_static_motzkin(double x) {
+  constexpr auto p = poly::literal<2.0, -5.0, 7.0, -11.0, 13.0>();
+  return poly::evaluate(poly::motzkin, p, x);
+}
+
+extern "C" [[gnu::noinline, gnu::used]] double
+polygnition_codegen_algebra_static_motzkin(double x) {
+  constexpr auto p = make_algebra_static_quartic();
+  return poly::evaluate(poly::motzkin, p, x);
+}
+
+extern "C" [[gnu::noinline, gnu::used]] double
+polygnition_codegen_runtime_motzkin(double const *coeffs, double x) {
+  auto const p = poly::polynomial_t<double, 4>{coeffs[0], coeffs[1], coeffs[2],
+                                               coeffs[3], coeffs[4]};
+  return poly::evaluate(poly::motzkin, p, x);
 }
 
 extern "C" [[gnu::noinline, gnu::used]] double
@@ -92,6 +121,7 @@ polygnition_codegen_estrin_degree20(double x) {
 }
 
 int main() {
+  double const coeffs[5]{2.0, -5.0, 7.0, -11.0, 13.0};
   double const xs[6]{-1.25, -0.5, 0.0, 0.25, 0.875, 1.5};
   double complex_coeff_out[2]{};
   polygnition_codegen_complex_coeff_real_horner(0.875, complex_coeff_out);
@@ -113,11 +143,21 @@ int main() {
     if (polygnition_codegen_composed_chebyshev(x) !=
         polygnition_codegen_literal_chebyshev(x))
       return 20;
+    auto const static_motzkin = polygnition_codegen_static_motzkin(x);
+    auto const algebra_static_motzkin =
+        polygnition_codegen_algebra_static_motzkin(x);
+    auto const runtime_motzkin = polygnition_codegen_runtime_motzkin(coeffs, x);
     auto const automatic_degree12 = polygnition_codegen_automatic_degree12(x);
     auto const horner_degree20 = polygnition_codegen_horner_degree20(x);
     auto const static_bridge_degree20 =
         polygnition_codegen_static_bridge_degree20(x);
     auto const horner_degree48 = poly::evaluate(poly::horner, make_literal<48>(), x);
+    if (std::abs(static_motzkin - runtime_motzkin) > 1e-10) {
+      return 1;
+    }
+    if (std::abs(static_motzkin - algebra_static_motzkin) > 1e-10) {
+      return 8;
+    }
     if (std::abs(automatic_degree12 -
                  poly::evaluate(poly::horner, make_literal<12>(), x)) >
         1e-8) {

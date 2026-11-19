@@ -43,7 +43,11 @@ static_assert(poly::degree(poly::literal<1.0, 2.0, 3.0>()) == 2);
 using scalar_quadratic_t = poly::polynomial_t<double, 2>;
 using inner_quadratic_t = poly::polynomial_t<double, 2>;
 using multivariate_quadratic_t = poly::polynomial_t<inner_quadratic_t, 2>;
+using runtime_quartic_t = poly::polynomial_t<double, 4>;
 using static_quadratic_t = decltype(poly::literal<1.0, 2.0, 3.0>());
+using static_quartic_t = decltype(poly::literal<1.0, -2.0, 3.0, -4.0, 5.0>());
+using static_zero_leading_quartic_t =
+    decltype(poly::literal<0.0, -2.0, 3.0, -4.0, 5.0>());
 using complex_coeff_quadratic_t =
     poly::polynomial_t<std::complex<double>, 2>;
 
@@ -79,6 +83,11 @@ concept can_call_polynomial = requires(P const &p, Vars... vars) {
 template <typename Algorithm, typename P, typename... Vars>
 concept can_call_explicit = poly::evaluatable<Algorithm, P, Vars...>;
 
+template <typename P>
+concept can_preprocess_motzkin = requires(P const &p) {
+  poly::preprocess_motzkin(p);
+};
+
 static_assert(can_call_polynomial<scalar_quadratic_t, double>);
 static_assert(can_call_polynomial<static_quadratic_t, double>);
 static_assert(!can_call_polynomial<scalar_quadratic_t, unsupported_argument>);
@@ -105,6 +114,18 @@ static_assert(!can_call_explicit<poly::algorithm::multivariate_horner_t,
                                  incompatible_multivariate_t, double, double>);
 static_assert(can_call_explicit<poly::algorithm::multivariate_horner_t,
                                 multivariate_quadratic_t, double, double>);
+static_assert(can_call_explicit<poly::algorithm::motzkin_t, runtime_quartic_t,
+                                double>);
+static_assert(can_call_explicit<poly::algorithm::motzkin_t, static_quartic_t,
+                                double>);
+static_assert(!can_call_explicit<poly::algorithm::motzkin_t,
+                                 static_zero_leading_quartic_t, double>);
+static_assert(!can_call_explicit<poly::algorithm::motzkin_t, scalar_quadratic_t,
+                                 double>);
+static_assert(can_preprocess_motzkin<runtime_quartic_t>);
+static_assert(can_preprocess_motzkin<static_quartic_t>);
+static_assert(!can_preprocess_motzkin<static_zero_leading_quartic_t>);
+static_assert(!can_preprocess_motzkin<scalar_quadratic_t>);
 static_assert(!can_call_explicit<poly::algorithm::knuth_t, scalar_quadratic_t,
                                  double>);
 static_assert(can_call_explicit<poly::algorithm::knuth_t, scalar_quadratic_t,

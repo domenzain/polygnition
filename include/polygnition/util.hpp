@@ -293,3 +293,24 @@ template <typename T>
 concept closed_ring = std::regular<T> && ring_ops<T>;
 
 } // namespace polygnition
+
+namespace polygnition::polynomial::detail {
+template <typename Bound, typename T>
+[[nodiscard]] constexpr auto magnitude_bound(T const &value) -> Bound {
+  using value_type = std::remove_cvref_t<T>;
+  if constexpr (::polygnition::split_complex_like<value_type>) {
+    return magnitude_bound<Bound>(value.real) +
+           magnitude_bound<Bound>(value.imag);
+  } else if constexpr (::polygnition::complex<value_type>) {
+    return magnitude_bound<Bound>(value.real()) +
+           magnitude_bound<Bound>(value.imag());
+  } else {
+    auto const scalar = static_cast<Bound>(value);
+    if constexpr (std::is_unsigned_v<std::remove_cvref_t<decltype(scalar)>>) {
+      return scalar;
+    } else {
+      return scalar < Bound{} ? -scalar : scalar;
+    }
+  }
+}
+} // namespace polygnition::polynomial::detail
