@@ -12,6 +12,98 @@ static_assert(p(2) == 3);
 
 Coefficients are stored in mathematical order: `c_n, c_{n-1}, ..., c_0`.
 
+## Why care this much about polynomial evaluation?
+
+Because in the hot paths below, the polynomial is not a line item. It is the
+inner loop.
+
+### 1. Real-time lens models: half a billion evaluations per second
+
+A 3840×2160 stream at 60 Hz contains 497,664,000 pixels per second. If a
+wide-angle camera pipeline applies one radial scale polynomial per pixel, the
+budget is already about half a billion polynomial evaluations per second before
+stereo, 360° seams, supersampling, iterative inverse maps, or multiple streams.
+
+Radial distortion models are naturally polynomial. With `q = x² + y²`, a common
+scale has the shape
+
+```text
+s(q) = 1 + k1 q + k2 q² + k3 q³ + k4 q⁴
+```
+
+The calibration coefficients are fixed, so the radial scale can be a polynomial literal.
+
+```cpp
+#include <polygnition/poly.hpp>
+
+namespace poly = polygnition::polynomial;
+
+struct normalized_xy {
+  double x;
+  double y;
+};
+
+struct distorted_xy {
+  double x;
+  double y;
+};
+
+[[nodiscard]] constexpr auto distort(normalized_xy const p) -> distorted_xy {
+  // s(q) = 1 + k1 q + k2 q² + k3 q³ + k4 q⁴
+  // coefficients are high-to-low: k4, k3, k2, k1, 1
+  constexpr auto radial_scale = poly::literal<0.001621, -0.009271, 0.026731,
+                                              -0.041442, 1.0>();
+  auto const q = (p.x * p.x) + (p.y * p.y);
+  auto const s = radial_scale(q);
+  return {.x = p.x * s, .y = p.y * s};
+}
+```
+
+### 2. Filter sweeps: complex polynomial ratios on the unit circle
+
+Interactive EQs, loudspeaker crossovers, control loops, modem filters, and DSP
+design tools all ask the same question over and over:
+
+```text
+H(e^{-jω}) = B(e^{-jω}) / A(e^{-jω})
+```
+
+Each sample on the frequency grid needs numerator and denominator polynomial
+evaluations at a complex point. A design-space search can multiply that by
+thousands of candidate filters; a responsive UI can do it repeatedly while a
+user drags a control.
+
+Evaluate both real quadratics at the same complex point and take their ratio.
+
+```cpp
+#include <cmath>
+#include <complex>
+#include <polygnition/poly.hpp>
+
+namespace poly = polygnition::polynomial;
+
+struct response_t {
+  std::complex<double> h;
+  double magnitude_db;
+};
+
+[[nodiscard]] auto response_at(double const radians_per_sample) -> response_t {
+  // freqz-style coefficient order is b0 + b1 z⁻¹ + b2 z⁻².
+  // polygnition wants high-to-low powers of u = z⁻¹: b2, b1, b0.
+  constexpr auto b = poly::literal<0.206572083826147,
+                                   0.413144167652294,
+                                   0.206572083826147>();
+  constexpr auto a = poly::literal<0.195815712655833,
+                                   -0.369527377351241,
+                                   1.0>();
+
+  auto const u = std::complex<double>{std::cos(radians_per_sample),
+                                      -std::sin(radians_per_sample)};
+  auto const h = b(u) / a(u);
+  return {.h = h, .magnitude_db = 20.0 * std::log10(std::abs(h))};
+}
+```
+
 ## Add it to a CMake project
 
 ```cmake

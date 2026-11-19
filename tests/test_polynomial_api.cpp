@@ -15,7 +15,20 @@ concept coefficient_assignable = requires(P p) {
 // make sure it remains lightweight
 static_assert(std::is_aggregate_v<poly::polynomial_t<double, 0>>);
 static_assert(coefficient_assignable<poly::polynomial_t<double, 2>>);
+static_assert(!coefficient_assignable<decltype(poly::literal<1.0, 2.0>())>);
+static_assert(std::is_empty_v<decltype(poly::literal<1.0, 2.0, 3.0>())>);
+static_assert(sizeof(decltype(poly::literal<1.0, 2.0, 3.0>())) == 1);
+static_assert(poly::literal<1.0, 2.0, 3.0>()[1] == 2.0);
+static_assert(poly::literal<1.0, 2.0, 3.0>().coeff<2>() == 1.0);
+static_assert(poly::literal<1.0, 2.0, 3.0>().coeff<0>() == 3.0);
+static_assert(poly::literal<1.0, 2.0, 3.0>().coeff(1) == 2.0);
+static_assert(poly::literal<1.0, 2.0, 3.0>().coeff(3) == 0.0);
+static_assert(poly::literal<1.0, 2.0, 3.0>().coeff(99) == 0.0);
+static_assert(poly::literal<0.0>().degree == 0);
+static_assert(poly::degree(poly::literal<1.0, 2.0, 3.0>()) == 2);
+
 using scalar_quadratic_t = poly::polynomial_t<double, 2>;
+using static_quadratic_t = decltype(poly::literal<1.0, 2.0, 3.0>());
 struct unsupported_argument {};
 
 template <typename P, typename... Vars>
@@ -24,7 +37,9 @@ concept can_call_polynomial = requires(P const &p, Vars... vars) {
 };
 
 static_assert(can_call_polynomial<scalar_quadratic_t, double>);
+static_assert(can_call_polynomial<static_quadratic_t, double>);
 static_assert(!can_call_polynomial<scalar_quadratic_t, unsupported_argument>);
+static_assert(!can_call_polynomial<static_quadratic_t, unsupported_argument>);
 
 int main() {
   ut::test("construction") = [] {
@@ -76,5 +91,32 @@ int main() {
     ut::expect(std::ranges::all_of(
         poly::polynomial_t<double, 3>{},
         [](auto coefficient) { return coefficient == 0.0; }));
+  };
+
+  ut::test("compile_time_coeffs") = [] {
+    using expected_t = poly::static_poly<
+        poly::polynomial_t<double, 4>{1.0, 2.0, 3.0, 4.0, 5.0}>;
+
+    constexpr auto lit = poly::literal<1.0, 2.0, 3.0, 4.0, 5.0>();
+    static_assert(
+        std::is_same_v<std::remove_cvref_t<decltype(lit)>, expected_t>);
+    static_assert(expected_t::value ==
+                  poly::polynomial_t{1.0, 2.0, 3.0, 4.0, 5.0});
+
+    auto const eval_lit = lit(2.0);
+    auto const eval_value = poly::polynomial_t{1.0, 2.0, 3.0, 4.0, 5.0}(2.0);
+    auto const [a, b, c, d, e] = lit;
+
+    ut::expect(eval_lit == eval_value);
+    ut::expect(a == 1.0);
+    ut::expect(b == 2.0);
+    ut::expect(c == 3.0);
+    ut::expect(d == 4.0);
+    ut::expect(e == 5.0);
+  };
+
+  ut::test("mixed_static_coefficients") = [] {
+    constexpr auto p = poly::literal<1, 2.0>();
+    ut::expect(p(2.0) == 4.0);
   };
 }

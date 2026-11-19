@@ -33,6 +33,7 @@ endfunction()
 
 polygnition_add_test(test_polynomial_api)
 polygnition_add_test(test_evaluation)
+polygnition_add_test(test_readme_examples)
 polygnition_add_test(test_accuracy_contracts)
 
 find_package(Python3 COMPONENTS Interpreter)
@@ -46,6 +47,7 @@ if (Python3_Interpreter_FOUND AND
             ${CMAKE_CURRENT_SOURCE_DIR}/check_codegen_contracts.py
             --cxx ${CMAKE_CXX_COMPILER}
             --source ${CMAKE_CURRENT_SOURCE_DIR}/codegen_contract.cpp
+            --bridge-target ${CMAKE_CURRENT_SOURCE_DIR}/codegen_bridge_target.cpp
             --include ${PROJECT_SOURCE_DIR}/include
             --build-dir ${CMAKE_CURRENT_BINARY_DIR}/codegen
   )

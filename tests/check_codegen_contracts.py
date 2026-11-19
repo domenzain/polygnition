@@ -9,6 +9,17 @@ def run(command):
     subprocess.run(command, check=True)
 
 
+def compiler_accepts(common: list[str], option: str, build_dir: Path) -> bool:
+    probe_source = build_dir / "compiler_option_probe.cpp"
+    probe_asm = build_dir / "compiler_option_probe.s"
+    probe_source.write_text("int main() { return 0; }\n")
+    return subprocess.run(
+        [*common, "-S", option, str(probe_source), "-o", str(probe_asm)],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    ).returncode == 0
+
+
 def function_body(assembly: str, name: str) -> str:
     labels = [name, f"_{name}"]
     label_pattern = "|".join(re.escape(label) for label in labels)
@@ -71,22 +82,34 @@ def check(args, build_dir: Path):
         args.include,
     ]
 
-    run([*common, args.source, "-o", str(exe_path)])
+    sources = [args.source]
+    if args.bridge_target is not None:
+        sources.append(args.bridge_target)
+
+    run([*common, *sources, "-o", str(exe_path)])
     run([str(exe_path)])
     asm_command = [*common, "-S"]
+    if compiler_accepts(common, "-masm=intel", build_dir):
+        asm_command.append("-masm=intel")
     run([*asm_command, args.source, "-o", str(asm_path)])
 
     assembly = asm_path.read_text()
     automatic_degree12 = function_body(assembly, "polygnition_codegen_automatic_degree12")
+    static_bridge_degree20 = function_body(
+        assembly, "polygnition_codegen_static_bridge_degree20")
 
     reject(r"\b(call|j[a-z]+)\b", automatic_degree12,
            "automatic low-degree Horner evaluation should be straight-line code")
+    reject(r"\bsub\s+rsp\b|\brep\s+movs\w*\b|\bmemcpy\b|\bv?mov\w*\s+(?:xmmword|ymmword|qword|dword)?\s*ptr\s*\[(?:rsp|rbp)",
+           static_bridge_degree20,
+           "passing a static literal by value should not materialize coefficient storage")
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--cxx", required=True)
     parser.add_argument("--source", required=True)
+    parser.add_argument("--bridge-target")
     parser.add_argument("--include", required=True)
     parser.add_argument("--build-dir", required=True)
     args = parser.parse_args()
