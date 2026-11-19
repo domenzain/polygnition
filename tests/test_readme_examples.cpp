@@ -12,6 +12,9 @@ namespace {
 constexpr auto p = poly::literal<2.0, -3.0, 0.5, 7.0>();
 static_assert(p(2.0) == 12.0);
 
+constexpr auto same_value = poly::evaluate(poly::horner, p, 2.0);
+static_assert(same_value == p(2.0));
+
 struct normalized_xy {
   double x;
   double y;

@@ -36,10 +36,25 @@ concept can_call_polynomial = requires(P const &p, Vars... vars) {
   p(vars...);
 };
 
+template <typename Algorithm, typename P, typename... Vars>
+concept can_call_explicit = poly::evaluatable<Algorithm, P, Vars...>;
+
 static_assert(can_call_polynomial<scalar_quadratic_t, double>);
 static_assert(can_call_polynomial<static_quadratic_t, double>);
 static_assert(!can_call_polynomial<scalar_quadratic_t, unsupported_argument>);
 static_assert(!can_call_polynomial<static_quadratic_t, unsupported_argument>);
+static_assert(can_call_explicit<poly::algorithm::horner_t, scalar_quadratic_t,
+                                double>);
+static_assert(!can_call_explicit<poly::algorithm::horner_t, scalar_quadratic_t,
+                                 unsupported_argument>);
+static_assert(!can_call_explicit<poly::algorithm::horner_t, scalar_quadratic_t,
+                                 double, double>);
+struct sentinel_algorithm {};
+
+constexpr auto tag_invoke(poly::evaluate_t, sentinel_algorithm,
+                          poly::polynomial_t<int, 1> const &, int) {
+  return 42;
+}
 
 int main() {
   ut::test("construction") = [] {
@@ -118,5 +133,10 @@ int main() {
   ut::test("mixed_static_coefficients") = [] {
     constexpr auto p = poly::literal<1, 2.0>();
     ut::expect(p(2.0) == 4.0);
+  };
+
+  ut::test("explicit_tag_invoke_customization") = [] {
+    auto const p = poly::polynomial_t{1, 2};
+    ut::expect(poly::evaluate(sentinel_algorithm{}, p, 9) == 42);
   };
 }

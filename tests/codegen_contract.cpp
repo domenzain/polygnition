@@ -16,7 +16,7 @@ polygnition_codegen_automatic_degree12(double x) {
 extern "C" [[gnu::noinline, gnu::used]] double
 polygnition_codegen_horner_degree20(double x) {
   constexpr auto p = make_literal<20>();
-  return p(x);
+  return poly::evaluate(poly::horner, p, x);
 }
 
 extern "C" [[gnu::noinline, gnu::used]] double
@@ -32,7 +32,7 @@ int main() {
     auto const static_bridge_degree20 =
         polygnition_codegen_static_bridge_degree20(x);
     if (std::abs(automatic_degree12 -
-                 make_literal<12>()(x)) >
+                 poly::evaluate(poly::horner, make_literal<12>(), x)) >
         1e-8) {
       return 2;
     }

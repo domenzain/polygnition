@@ -14,6 +14,94 @@ namespace poly = polygnition::polynomial;
 namespace dev = polygnition::dev;
 namespace ut = boost::ut;
 
+namespace polygnition::test {
+struct trait_only_outer {
+  std::array<polygnition::polynomial::polynomial_t<double, 1>, 2> coefficients;
+};
+
+template <typename Coefficient, int Degree> struct indexed_subject {
+  using coefficient_type = Coefficient;
+  std::array<coefficient_type, static_cast<std::size_t>(Degree + 1)>
+      coefficients;
+
+  [[nodiscard]] constexpr auto coeff(int coefficient_degree) const noexcept
+      -> coefficient_type {
+    return coefficient_degree >= 0 && coefficient_degree <= Degree
+               ? coefficients[static_cast<std::size_t>(Degree -
+                                                       coefficient_degree)]
+               : coefficient_type{};
+  }
+
+  [[nodiscard]] constexpr decltype(auto)
+  operator[](std::size_t storage_index) const noexcept {
+    return (coefficients[storage_index]);
+  }
+
+  [[nodiscard]] constexpr auto begin() const noexcept {
+    return coefficients.begin();
+  }
+
+  [[nodiscard]] constexpr auto end() const noexcept {
+    return coefficients.end();
+  }
+
+  [[nodiscard]] constexpr auto size() const noexcept {
+    return coefficients.size();
+  }
+};
+
+using indexed_outer =
+    indexed_subject<polygnition::polynomial::polynomial_t<double, 1>, 1>;
+using indexed_quadratic = indexed_subject<double, 2>;
+
+constexpr auto quartic_data = poly::polynomial_t{2.0, -3.0, 4.0, -5.0, 6.0};
+struct static_quartic : poly::static_poly<quartic_data> {
+private:
+  using poly::static_poly<quartic_data>::value;
+};
+
+struct read_only_line : poly::polynomial_t<double, 1> {
+  constexpr read_only_line() : polynomial_t{3., 1.} {}
+  read_only_line(read_only_line const &) = delete;
+};
+
+} // namespace polygnition::test
+
+namespace polygnition::polynomial {
+template <>
+struct polynomial_subject_traits<polygnition::test::trait_only_outer>
+    : polynomial_subject_defaults<polynomial_t<double, 1>, 1> {
+  template <int Degree>
+  [[nodiscard]] static constexpr decltype(auto)
+  coefficient(polygnition::test::trait_only_outer const &p) {
+    return (p.coefficients[static_cast<std::size_t>(1 - Degree)]);
+  }
+
+  [[nodiscard]] static constexpr decltype(auto)
+  coefficient(polygnition::test::trait_only_outer const &p, int degree) {
+    return (p.coefficients[static_cast<std::size_t>(1 - degree)]);
+  }
+};
+
+template <typename Coefficient, int Degree>
+struct polynomial_subject_traits<
+    polygnition::test::indexed_subject<Coefficient, Degree>>
+    : polynomial_subject_defaults<Coefficient, Degree> {};
+
+template <> struct polynomial_subject_traits<polygnition::test::static_quartic>
+    : polynomial_subject_defaults<double, 4> {
+  static consteval auto static_polynomial() { return polygnition::test::quartic_data; }
+};
+template <> struct polynomial_subject_traits<polygnition::test::read_only_line>
+    : polynomial_subject_defaults<double, 1> {};
+
+} // namespace polygnition::polynomial
+
+namespace {
+constexpr polygnition::test::static_quartic static_view{};
+static_assert(poly::evaluate(poly::horner, static_view, 2.) == 20.);
+} // namespace
+
 int main() {
   ut::test("horner_int") = [] {
     // p(x) = 1·x³ + 2·x² + 3·x + 4
@@ -24,7 +112,7 @@ int main() {
     auto const x2 = x * x;  // x²
     auto const x3 = x2 * x; // x³
     auto const expected = 1 * x3 + 2 * x2 + 3 * x + 4;
-    auto const got = p(x);
+    auto const got = poly::evaluate(poly::horner, p, x);
     ut::expect(got == expected);
   };
 
@@ -40,8 +128,27 @@ int main() {
     auto const x5 = x4 * x; // x⁵
     auto const expected =
         1.0 * x5 + 2.0 * x4 + 3.0 * x3 + 4.0 * x2 + 5.0 * x + 6.0;
-    auto const got = p(x);
+    auto const got = poly::evaluate(poly::horner, p, x);
     ut::expect(ut::approx(got, expected, 1e-12));
+  };
+
+  ut::test("coefficient subjects expose indexed storage") = [] {
+    using subject = polygnition::test::indexed_outer;
+    using quadratic_subject = polygnition::test::indexed_quadratic;
+    using trait_only_subject = polygnition::test::trait_only_outer;
+    using coefficient = poly::polynomial_t<double, 1>;
+    constexpr auto p = subject{{coefficient{1.0, 2.0},
+                                coefficient{1.0, 3.0}}};
+    constexpr auto dense = poly::polynomial_t{coefficient{1.0, 2.0},
+                                               coefficient{1.0, 3.0}};
+    constexpr auto quadratic = quadratic_subject{{1.0, 2.0, 3.0}};
+
+    static_assert(poly::detail::coefficient_polynomial_subject<subject>);
+    static_assert(poly::detail::coefficient_polynomial_subject<subject &>);
+    static_assert(
+        poly::detail::coefficient_polynomial_subject<subject const &>);
+    static_assert(std::ranges::random_access_range<subject const>);
+    static_assert(poly::evaluate(poly::horner, quadratic, 4.0) == 27.0);
   };
 
   ut::test("horner_uint32_modular_degree4") = [] {

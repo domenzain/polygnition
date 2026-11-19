@@ -1,11 +1,24 @@
 #pragma once
+#include "polygnition/util.hpp"
+#include <algorithm>
 #include <array>
+#include <concepts>
 #include <cstddef>
+#include <ranges>
 #include <tuple>
 #include <type_traits>
 #include <utility>
 
 namespace polygnition::polynomial {
+namespace algorithm {
+struct horner_t {};
+} // namespace algorithm
+
+inline constexpr algorithm::horner_t horner{};
+
+template <typename T> struct polynomial_subject_traits;
+template <typename T>
+using polynomial_subject_traits_t = polynomial_subject_traits<std::remove_cvref_t<T>>;
 
 namespace detail {
 [[nodiscard]] constexpr auto coefficient_storage_index(
@@ -14,19 +27,50 @@ namespace detail {
 }
 } // namespace detail
 
+struct evaluate_t {
+  template <typename P, typename... Vars>
+    requires requires(evaluate_t const &self, P const &p, Vars &&...vars) {
+      polygnition::tag_invoke(self, horner, p,
+                              std::forward<Vars>(vars)...);
+    }
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+  operator()(P const &p, Vars &&...vars) const {
+    return polygnition::tag_invoke(*this, horner, p,
+                                   std::forward<Vars>(vars)...);
+  }
+
+  template <typename Algorithm, typename P, typename... Vars>
+    requires requires(evaluate_t const &self, Algorithm algorithm, P const &p,
+                      Vars &&...vars) {
+      polygnition::tag_invoke(self, algorithm, p, std::forward<Vars>(vars)...);
+    }
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+  operator()(Algorithm algorithm, P const &p, Vars &&...vars) const {
+    return polygnition::tag_invoke(*this, algorithm, p,
+                                   std::forward<Vars>(vars)...);
+  }
+};
+
+inline constexpr evaluate_t evaluate{};
+
+template <typename Algorithm, typename Subject, typename... Vars>
+concept evaluatable = requires(Algorithm algorithm, Subject const &subject,
+                               Vars &&...vars) {
+  evaluate(algorithm, subject, std::forward<Vars>(vars)...);
+};
+
+template <typename Subject, typename... Vars>
+concept automatically_evaluatable = requires(Subject const &subject,
+                                             Vars &&...vars) {
+  evaluate(subject, std::forward<Vars>(vars)...);
+};
+
+// A distinct empty base per tag preserves dense layout for nested polynomials.
 template <typename Tag> struct evaluatable_interface {
-  template <typename Self, typename X>
-    requires requires(typename Self::value_type coefficient, X x, std::common_type_t<typename Self::value_type, X> value) {
-      value = value * x + coefficient;
-    }
-  [[nodiscard]] constexpr auto operator()(this Self const &self, X const &x) {
-    using result_type = std::common_type_t<typename Self::value_type, X>;
-    // Seeded Horner, TAOCP vol. 2, §4.6.4, eq. (2) (p. 486).
-    auto value = static_cast<result_type>(self[0]);
-    for (std::size_t i = 1; i < self.size(); ++i) {
-      value = value * x + self[i];
-    }
-    return value;
+  template <typename Self, typename... Vars>
+    requires automatically_evaluatable<Self, Vars...>
+  [[nodiscard]] constexpr auto operator()(this Self const &self, Vars const &...x) {
+    return evaluate(self, x...);
   }
 };
 
@@ -58,7 +102,6 @@ struct polynomial_t : std::array<T, static_cast<std::size_t>(N + 1)>,
     }
     return (*this)[detail::coefficient_storage_index(N, degree_index)];
   }
-
 };
 
 template <polynomial_t P>
@@ -105,6 +148,71 @@ template <polynomial_t P>
   return static_poly<P>::degree;
 }
 
+namespace detail {
+
+template <typename Coefficient, int Degree>
+struct polynomial_subject_defaults {
+  using coefficient_type = Coefficient;
+
+  static constexpr int degree = Degree;
+
+};
+
+} // namespace detail
+
+using detail::polynomial_subject_defaults;
+
+template <typename T, int N>
+struct polynomial_subject_traits<polynomial_t<T, N>>
+    : polynomial_subject_defaults<T, N> {};
+
+template <polynomial_t P>
+struct polynomial_subject_traits<static_poly<P>>
+    : polynomial_subject_defaults<typename static_poly<P>::value_type,
+                                  static_poly<P>::degree> {
+  [[nodiscard]] static consteval auto static_polynomial() { return P; }
+};
+
+namespace detail {
+template <typename T>
+using polynomial_subject_traits = ::polygnition::polynomial::polynomial_subject_traits<T>;
+
+template <typename T>
+using polynomial_subject_traits_t = ::polygnition::polynomial::polynomial_subject_traits_t<T>;
+
+template <typename T>
+concept polynomial_subject = requires {
+  typename polynomial_subject_traits_t<T>::coefficient_type;
+  { polynomial_subject_traits_t<T>::degree } ->
+      std::convertible_to<int>;
+};
+
+template <typename T>
+concept coefficient_polynomial_subject =
+    polynomial_subject<T> &&
+    polynomial_subject_traits_t<T>::degree >= 0 &&
+    std::ranges::random_access_range<std::remove_cvref_t<T> const> &&
+    std::ranges::sized_range<std::remove_cvref_t<T> const> &&
+    std::same_as<
+        std::ranges::range_value_t<std::remove_cvref_t<T> const>,
+        typename polynomial_subject_traits_t<T>::coefficient_type> &&
+    std::same_as<std::remove_cvref_t<std::ranges::range_reference_t<
+                     std::remove_cvref_t<T> const>>,
+                 typename polynomial_subject_traits_t<T>::coefficient_type> &&
+    requires(std::remove_cvref_t<T> const &p, std::size_t storage_index,
+             int coefficient_degree) {
+      p[storage_index];
+      p.coeff(coefficient_degree);
+      requires std::same_as<
+          std::remove_cvref_t<decltype(p[storage_index])>,
+          typename polynomial_subject_traits_t<T>::coefficient_type>;
+      requires std::same_as<
+          std::remove_cvref_t<decltype(p.coeff(coefficient_degree))>,
+          typename polynomial_subject_traits_t<T>::coefficient_type>;
+    };
+
+} // namespace detail
+
 template <std::size_t I, typename T, int N>
 [[nodiscard]] constexpr decltype(auto) get(polynomial_t<T, N> &p) noexcept {
   static_assert(I < static_cast<std::size_t>(N + 1),
@@ -139,6 +247,18 @@ template <std::size_t I, polynomial_t P>
   static_assert(I < static_poly<P>::size(),
                 "coefficient index exceeds polynomial storage");
   return static_poly<P>::value[I];
+}
+
+template <typename P, typename X>
+  requires detail::coefficient_polynomial_subject<P> && requires(typename polynomial_subject_traits_t<P>::coefficient_type c, X x,
+        std::common_type_t<typename polynomial_subject_traits_t<P>::coefficient_type, X> value) { value = value * x + c; }
+[[nodiscard]] constexpr auto tag_invoke(evaluate_t, algorithm::horner_t, P const &p, X const &x) {
+  using result_type = std::common_type_t<typename polynomial_subject_traits_t<P>::coefficient_type, X>;
+  // Seeded Horner, TAOCP vol. 2, §4.6.4, eq. (2) (p. 486).
+  auto value = static_cast<result_type>(p[0]);
+  for (std::size_t i = 1; i < std::ranges::size(p); ++i)
+    value = value * x + p[i];
+  return value;
 }
 
 // NOTE: polynomial_t{cₙ, …, c₀}; deduction guide

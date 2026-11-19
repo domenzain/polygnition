@@ -6,8 +6,13 @@ need to disappear into the generated code.
 ```cpp
 #include <polygnition/poly.hpp>
 
-constexpr auto p = polygnition::polynomial::polynomial_t{2, -3, 1};
-static_assert(p(2) == 3);
+namespace poly = polygnition::polynomial;
+
+constexpr auto p = poly::literal<2.0, -3.0, 0.5, 7.0>(); // 2x³ - 3x² + 0.5x + 7
+static_assert(p(2.0) == 12.0);                          // automatic strategy
+
+constexpr auto same_value = poly::evaluate(poly::horner, p, 2.0);
+static_assert(same_value == p(2.0));
 ```
 
 Coefficients are stored in mathematical order: `c_n, c_{n-1}, ..., c_0`.
@@ -103,6 +108,21 @@ struct response_t {
   return {.h = h, .magnitude_db = 20.0 * std::log10(std::abs(h))};
 }
 ```
+
+## Evaluation strategies
+
+| Strategy | Use it for |
+| --- | --- |
+| `poly::horner` | Small degrees, integral rings, custom rings, and the boring reliable baseline. |
+
+A coefficient-bearing polynomial subject is a sized random-access range of
+exactly `degree + 1` coefficients. `p[i]` and iteration follow the dense
+high-to-low storage order `[c_n, ..., c_0]`, while `p.coeff(degree)` provides
+degree-oriented access. Both accessors yield the trait's `coefficient_type` by
+value or reference. Built-in polynomial types additionally provide
+`p.template coeff<Degree>()` for compile-time degree checks.
+`polynomial_subject_traits` describes subject metadata and does not customize
+ordinary coefficient access.
 
 ## Add it to a CMake project
 
