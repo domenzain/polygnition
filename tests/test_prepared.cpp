@@ -63,6 +63,24 @@ using quintic = poly::polynomial_t<double, 5>;
 template <typename P>
 concept can_borrow_temporary = requires { poly::borrow(poly::horner, P{}); };
 
+template <typename P>
+concept can_make_borrowed_temporary = requires { poly::borrowed(P{}); };
+
+template <typename P>
+concept can_make_borrowed_xvalue =
+    requires(P &p) { poly::borrowed(std::move(p)); };
+
+template <typename P>
+concept can_make_borrowed_const_xvalue =
+    requires(P const &p) { poly::borrowed(std::move(p)); };
+
+template <typename P>
+concept can_make_borrowed_lvalue = requires(P &p) { poly::borrowed(p); };
+
+template <typename P>
+concept can_make_borrowed_const_lvalue =
+    requires(P const &p) { poly::borrowed(p); };
+
 template <typename Algorithm, typename P>
 concept can_prepare =
     requires(Algorithm algorithm, P p) { poly::prepare(algorithm, p); };
@@ -73,6 +91,17 @@ concept can_bound_source = requires(Algorithm algorithm, P const &p) {
 };
 
 static_assert(!can_borrow_temporary<quadratic>);
+static_assert(!can_make_borrowed_temporary<quadratic>);
+static_assert(!can_make_borrowed_xvalue<quadratic>);
+static_assert(!can_make_borrowed_const_xvalue<quadratic>);
+static_assert(can_make_borrowed_lvalue<quadratic>);
+static_assert(can_make_borrowed_const_lvalue<quadratic>);
+static_assert(std::same_as<
+              decltype(poly::borrowed(std::declval<quadratic &>())),
+              poly::borrowed_t<quadratic>>);
+static_assert(std::same_as<
+              decltype(poly::borrowed(std::declval<quadratic const &>())),
+              poly::borrowed_t<quadratic>>);
 static_assert(can_prepare<poly::algorithm::horner_t, quadratic>);
 static_assert(can_prepare<poly::algorithm::motzkin_t, quartic>);
 static_assert(!can_prepare<poly::algorithm::motzkin_t, quadratic>);
@@ -102,14 +131,27 @@ int main() {
     auto p = quadratic{1.0, -2.0, 3.0};
     auto const owned = poly::bind(poly::horner, p);
     auto const view = poly::borrow(poly::horner, p);
+    auto const prepared_view = poly::prepare(poly::horner, poly::borrowed(p));
     auto const before = p(0.25);
 
     static_assert(sizeof(owned) == sizeof(p));
     static_assert(sizeof(view) == sizeof(decltype(&p)));
+    static_assert(sizeof(prepared_view) == sizeof(decltype(&p)));
 
     p.coeff<0>() = 7.0;
     ut::expect(owned(0.25) == before);
     ut::expect(view(0.25) == p(0.25));
+    ut::expect(prepared_view(0.25) == p(0.25));
+  };
+
+  ut::test("transformed borrowed input is prepared once") = [] {
+    auto p = quartic{2.0, -5.0, 7.0, -11.0, 13.0};
+    auto const expected = poly::evaluate(poly::horner, p, 0.375);
+    auto const evaluator = poly::prepare(poly::motzkin, poly::borrowed(p));
+
+    p = {};
+    ut::expect(ut::approx(evaluator(0.375), expected, 1e-12));
+    ut::expect(poly::error_bound(evaluator, 1.0) >= 0.0);
   };
 
   ut::test("preprocessed values remain ordinary prepared inputs") = [] {

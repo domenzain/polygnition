@@ -205,6 +205,23 @@ int main() {
     static_assert(eve_error > 0.0);
   };
 
+  ut::test("readme_bound_evaluator") = [] {
+    auto p = poly::polynomial_t{1.0, -2.0, 3.0};
+    auto owned = poly::prepare(poly::horner, p);
+    auto view = poly::prepare(poly::horner, poly::borrowed(p));
+
+    auto const x = 0.25;
+    auto xs = std::array{0.0, 0.25, 0.5};
+    auto out = std::array<double, xs.size()>{};
+
+    auto const y = owned(x);
+    auto const produced = owned(poly::batch_input(xs), poly::batch_output(out));
+
+    ut::expect(produced.size() == xs.size());
+    ut::expect(ut::approx(y, view(x), 1e-12));
+    ut::expect(ut::approx(out[1], view(xs[1]), 1e-12));
+  };
+
   ut::test("readme_split_complex_soa") = [] {
     constexpr auto b = poly::literal<0.206572083826147, 0.413144167652294,
                                      0.206572083826147>();

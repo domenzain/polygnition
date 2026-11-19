@@ -236,6 +236,15 @@ stays straight-line FMA code with no runtime preprocessing. Its error bound is
 computed on the preprocessed quadratic-chain representation, so it stays useful
 even when the source coefficients are no longer in hand.
 
+By default the evaluator stores its representation by value, so it is independent
+of the source object's lifetime. Static polynomials remain one byte. For a large
+runtime polynomial whose lifetime is managed elsewhere,
+`prepare(horner, std::cref(p))` avoids copying its coefficients and observes later
+changes to `p`. The source must outlive the evaluator. This affects construction
+and storage, not the evaluation algorithm; preprocessing that creates a new
+representation still stores that result by value. `borrowed(p)` is an equivalent
+reference adapter.
+
 `bind(strategy, p)` stores the original subject and calls ordinary `evaluate` on
 each invocation; `borrow(strategy, p)` does the same by reference. These can
 repeat preprocessing. Use `prepare` to retain the representation consumed by

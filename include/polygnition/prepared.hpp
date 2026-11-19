@@ -1,5 +1,7 @@
 #pragma once
 #include "polygnition/poly.hpp"
+#include <functional>
+#include <memory>
 
 namespace polygnition::polynomial {
 namespace detail {
@@ -70,7 +72,25 @@ template <typename Algorithm, typename Representation>
 prepared_t(Algorithm, Representation) -> prepared_t<Algorithm, Representation>;
 
 namespace detail {
-template <typename Algorithm, typename P>
+struct own_representation {
+  template <typename T>
+  [[nodiscard]] constexpr auto operator()(T &&value) const {
+    return std::remove_cvref_t<T>{std::forward<T>(value)};
+  }
+};
+
+struct borrow_representation {
+  template <typename T>
+  [[nodiscard]] constexpr decltype(auto) operator()(T &&value) const {
+    if constexpr (std::is_lvalue_reference_v<T &&>) {
+      return std::forward<T>(value);
+    } else {
+      return std::remove_cvref_t<T>{std::forward<T>(value)};
+    }
+  }
+};
+
+template <typename Storage, typename Algorithm, typename P>
   requires(!algorithm_selector<Algorithm>) &&
           ((has_evaluation_scheme<Algorithm> &&
             requires(Algorithm algorithm, P &&p) {
@@ -78,14 +98,36 @@ template <typename Algorithm, typename P>
             }) ||
            (!has_evaluation_scheme<Algorithm> &&
             executable_algorithm<Algorithm>))
-[[nodiscard]] constexpr auto make_prepared(Algorithm algorithm, P &&p) {
+[[nodiscard]] constexpr auto make_prepared(Algorithm algorithm, P &&p,
+                                           Storage storage) {
+  auto const capture = [&]<typename Rep>(Rep &&representation) {
+    using stored_t = decltype(storage(std::forward<Rep>(representation)));
+    return prepared_t<Algorithm, stored_t>{
+        algorithm, storage(std::forward<Rep>(representation))};
+  };
   if constexpr (has_evaluation_scheme<Algorithm>) {
-    return prepared_t{algorithm, scheme_prepare(algorithm, std::forward<P>(p))};
+    return capture(scheme_prepare(algorithm, std::forward<P>(p)));
   } else {
-    return prepared_t{algorithm, std::forward<P>(p)};
+    return capture(std::forward<P>(p));
   }
 }
 } // namespace detail
+
+template <typename P> struct borrowed_t {
+  P const *value;
+
+  [[nodiscard]] constexpr auto get() const noexcept -> P const & {
+    return *value;
+  }
+};
+
+template <typename P>
+[[nodiscard]] constexpr auto borrowed(P const &p) noexcept -> borrowed_t<P> {
+  return borrowed_t<P>{std::addressof(p)};
+}
+
+template <typename P>
+auto borrowed(P const &&) -> borrowed_t<P> = delete;
 
 template <typename Algorithm, typename P>
   requires detail::algorithm_selector<Algorithm> ||
@@ -97,10 +139,32 @@ template <typename Algorithm, typename P>
 
 template <typename Algorithm, typename P>
   requires requires(Algorithm algorithm, P &&p) {
-    detail::make_prepared(algorithm, std::forward<P>(p));
+    detail::make_prepared(algorithm, std::forward<P>(p),
+                          detail::own_representation{});
   }
 [[nodiscard]] constexpr auto prepare(Algorithm algorithm, P &&p) {
-  return detail::make_prepared(algorithm, std::forward<P>(p));
+  return detail::make_prepared(algorithm, std::forward<P>(p),
+                               detail::own_representation{});
+}
+
+template <typename Algorithm, typename P>
+  requires requires(Algorithm algorithm, P const &p) {
+    detail::make_prepared(algorithm, p,
+                          detail::borrow_representation{});
+  }
+[[nodiscard]] constexpr auto prepare(Algorithm algorithm, borrowed_t<P> p) {
+  return detail::make_prepared(algorithm, p.get(),
+                               detail::borrow_representation{});
+}
+
+template <typename Algorithm, typename P>
+  requires requires(Algorithm algorithm, P const &p) {
+    detail::make_prepared(algorithm, p,
+                          detail::borrow_representation{});
+  }
+[[nodiscard]] constexpr auto prepare(Algorithm algorithm,
+                                     std::reference_wrapper<P> p) {
+  return prepare(algorithm, borrowed(static_cast<P const &>(p.get())));
 }
 
 template <typename Algorithm, typename P>
