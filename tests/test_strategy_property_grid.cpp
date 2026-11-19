@@ -53,6 +53,7 @@ void check_real_scheme_grid(P const &p, std::span<double const> xs) {
   check_real_strategy(poly::horner, p, xs, 4.0e-16);
   check_real_strategy(poly::estrin, p, xs, 8.0e-16);
   check_real_strategy(poly::dorn<2>, p, xs, 8.0e-16);
+  check_real_strategy(poly::compensated, p, xs, 4.0e-16);
 }
 
 template <typename P>
@@ -70,12 +71,17 @@ void check_complex_knuth_grid(P const &p) {
   }
 }
 
+using runtime_quartic = poly::polynomial_t<double, 4>;
 using runtime_quadratic = poly::polynomial_t<double, 2>;
 
 static_assert(!poly::detail::coefficient_liftable_to<
               double, std::complex<double>>);
 
 
+static_assert(poly::detail::has_evaluation_scheme<poly::algorithm::compensated_t>);
+static_assert(requires(runtime_quartic p) {
+  poly::error_bound(poly::compensated, p, 1.0);
+});
 } // namespace
 
 int main() {

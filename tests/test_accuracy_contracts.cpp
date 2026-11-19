@@ -14,11 +14,43 @@ namespace poly = polygnition::polynomial;
 namespace ut = boost::ut;
 
 namespace {
+struct double_double {
+  double hi;
+  double lo;
+};
+
 struct scalar_wrapper {
   double value;
 
   [[nodiscard]] constexpr operator double() const noexcept { return value; }
 };
+
+[[nodiscard]] constexpr auto renormalize(double hi, double lo)
+    -> double_double {
+  auto const sum = poly::detail::two_sum(hi, lo);
+  return {.hi = sum.value, .lo = sum.error};
+}
+
+[[nodiscard]] constexpr auto dd_add(double_double a, double b)
+    -> double_double {
+  auto const sum = poly::detail::two_sum(a.hi, b);
+  auto const correction = poly::detail::two_sum(a.lo, sum.error);
+  return renormalize(sum.value, correction.value + correction.error);
+}
+
+[[nodiscard]] constexpr auto dd_mul(double_double a, double b)
+    -> double_double {
+  auto const product = poly::detail::two_prod(a.hi, b);
+  return renormalize(product.value, (a.lo * b) + product.error);
+}
+
+[[nodiscard]] constexpr auto dd_horner(auto const &p, double x) -> double {
+  auto accum = double_double{.hi = 0.0, .lo = 0.0};
+  for (auto const coeff : p) {
+    accum = dd_add(dd_mul(accum, x), static_cast<double>(coeff));
+  }
+  return accum.hi + accum.lo;
+}
 
 [[nodiscard]] auto long_double_horner(auto const &p, long double x)
     -> long double {
@@ -47,6 +79,38 @@ struct scalar_wrapper {
   return accum;
 }
 
+[[nodiscard]] auto ordered_bits(double value) -> std::uint64_t {
+  auto bits = std::bit_cast<std::uint64_t>(value);
+  if ((bits >> 63U) != 0U) {
+    bits = ~bits + 1U;
+  } else {
+    bits |= (std::uint64_t{1} << 63U);
+  }
+  return bits;
+}
+
+[[nodiscard]] auto ulp_distance(double a, double b) -> std::uint64_t {
+  auto const ai = ordered_bits(a);
+  auto const bi = ordered_bits(b);
+  return ai > bi ? ai - bi : bi - ai;
+}
+
+template <std::floating_point T>
+[[nodiscard]] consteval auto two_prod_recovers_rounding_error() -> bool {
+  auto offset = T{1};
+  constexpr auto offset_bits = (std::numeric_limits<T>::digits / 2) + 1;
+  for (auto i = 0; i < offset_bits; ++i) {
+    offset /= T{2};
+  }
+  auto const residual = offset * offset;
+  auto const product = poly::detail::two_prod(T{1} + offset, T{1} - offset);
+  return product.value == T{1} && product.error == -residual;
+}
+
+static_assert(two_prod_recovers_rounding_error<float>());
+static_assert(two_prod_recovers_rounding_error<double>());
+static_assert(two_prod_recovers_rounding_error<long double>());
+
 template <typename P, typename X>
 concept can_compute_error_bound = requires(P const &p, X xmax) {
   poly::error_bound(p, xmax);
@@ -69,6 +133,9 @@ static_assert(can_compute_algorithm_error_bound<
               poly::algorithm::horner_t,
               poly::polynomial_t<scalar_wrapper, 1>, double>);
 static_assert(can_compute_algorithm_error_bound<
+              poly::algorithm::compensated_t,
+              poly::polynomial_t<scalar_wrapper, 0>, double>);
+static_assert(can_compute_algorithm_error_bound<
               poly::algorithm::horner_t,
               poly::polynomial_t<std::complex<double>, 4>, double>);
 static_assert(can_compute_algorithm_error_bound<
@@ -79,6 +146,9 @@ static_assert(can_compute_algorithm_error_bound<
               poly::algorithm::motzkin_t, poly::polynomial_t<double, 4>, double>);
 static_assert(can_compute_algorithm_error_bound<
               poly::algorithm::knuth_t, poly::polynomial_t<double, 4>, double>);
+static_assert(can_compute_algorithm_error_bound<
+              poly::algorithm::compensated_t, poly::polynomial_t<double, 4>,
+              double>);
 static_assert(can_compute_algorithm_error_bound<
               poly::algorithm::horner_t, poly::polynomial_t<double, 4>,
               poly::dual<double>>);
@@ -100,6 +170,20 @@ static_assert(sizeof(poly::motzkin_preprocessed_t<float>) == 5 * sizeof(float));
 static_assert(
     std::is_trivially_copyable_v<poly::motzkin_preprocessed_t<double>>);
 
+template <typename Algorithm, typename P>
+void expect_ulp(Algorithm algorithm, P const &p, double x,
+                std::uint64_t max_ulp) {
+  auto const got = poly::evaluate(algorithm, p, x);
+  auto const oracle = dd_horner(p, x);
+  ut::expect(ulp_distance(got, oracle) <= max_ulp);
+}
+
+template <typename Algorithm, typename P>
+void expect_abs(Algorithm algorithm, P const &p, double x, double max_abs) {
+  auto const got = poly::evaluate(algorithm, p, x);
+  auto const oracle = dd_horner(p, x);
+  ut::expect(std::abs(got - oracle) <= max_abs);
+}
 } // namespace
 
 int main() {
@@ -110,7 +194,7 @@ int main() {
     static_assert(std::isfinite(bound));
     auto const x = 0.625;
     auto const got = poly::evaluate(poly::horner, p, x);
-    auto const oracle = long_double_horner(p, x);
+    auto const oracle = dd_horner(p, x);
     ut::expect(std::abs(got - oracle) <= bound);
   };
 
@@ -127,6 +211,7 @@ int main() {
     check_real(poly::horner);
     check_real(poly::estrin);
     check_real(poly::dorn<2>);
+    check_real(poly::compensated);
 
     std::feclearexcept(FE_ALL_EXCEPT);
     auto const got = poly::evaluate(
@@ -166,6 +251,13 @@ int main() {
     ut::expect(std::isfinite(bound));
     ut::expect(static_cast<double>(error) <= bound);
 
+    auto const compensated_got =
+        poly::evaluate(poly::compensated, constant, 0.0);
+    auto const compensated_bound =
+        poly::error_bound(poly::compensated, constant, 0.0);
+    ut::expect(static_cast<double>(conversion_error(source, compensated_got)) <=
+               compensated_bound);
+
     auto const identity = poly::polynomial_t<double, 1>{1.0, 0.0};
     auto const identity_got = poly::evaluate(poly::horner, identity, source);
     auto const argument_bound =
@@ -188,6 +280,13 @@ int main() {
     ut::expect(std::isfinite(bound));
     ut::expect(std::abs(static_cast<long double>(got) - oracle) <= bound);
 
+    auto const constant = poly::polynomial_t<scalar_wrapper, 0>{p[1]};
+    auto const constant_got =
+        poly::evaluate(poly::compensated, constant, x);
+    auto const constant_bound =
+        poly::error_bound(poly::compensated, constant, x);
+    ut::expect(std::isfinite(constant_bound));
+    ut::expect(std::abs(constant_got - p[1].value) <= constant_bound);
   };
 
   ut::test("structured_dual_bound_covers_projected_norm") = [] {
@@ -250,7 +349,7 @@ int main() {
     constexpr auto p = poly::literal<0.125, -1.75, 3.5, -0.0625,
                                      8.0, -11.0, 0.5>();
     auto const x = 0.625;
-    auto const oracle = long_double_horner(p, x);
+    auto const oracle = dd_horner(p, x);
 
     auto const check = [&]<typename Algorithm>(Algorithm algorithm) {
       auto const got = poly::evaluate(algorithm, p, x);
@@ -263,6 +362,7 @@ int main() {
     check(poly::horner);
     check(poly::estrin);
     check(poly::dorn<2>);
+    check(poly::compensated);
   };
 
   ut::test("mixed_precision_strategy_error_bounds_cover_oracle") = [] {
@@ -288,7 +388,7 @@ int main() {
     constexpr auto p = poly::literal<1.0, 2.0, 3.0, 4.0, 5.0>();
     constexpr auto pre = poly::preprocess_motzkin(p);
     auto const x = 0.25;
-    auto const oracle = long_double_horner(p, x);
+    auto const oracle = dd_horner(p, x);
 
     auto const motzkin_bound = poly::error_bound(poly::motzkin, p, 1.0);
     auto const preprocessed_bound = poly::error_bound(poly::motzkin, pre, 1.0);
@@ -413,4 +513,47 @@ int main() {
                coefficient_bound);
   };
 
+  ut::test("compensated_mixed_precision_lifts_inputs") = [] {
+    constexpr auto p = poly::literal<1.0, -100000000.0, 100000000.0>();
+    static_assert(std::is_same_v<decltype(poly::evaluate(poly::compensated, p,
+                                                         1.0F)),
+                                 double>);
+
+    auto const got = poly::evaluate(poly::compensated, p, 1.0F);
+
+    ut::expect(got == 1.0);
+    ut::expect(got == poly::evaluate(poly::horner, p, 1.0F));
+  };
+
+  ut::test("documented_strategy_ulp_envelopes") = [] {
+    constexpr auto randomish = poly::literal<0.125, -1.75, 3.5, -0.0625,
+                                             8.0, -11.0, 0.5>();
+    constexpr auto wilkinson5 = poly::literal<1.0, -15.0, 85.0, -225.0,
+                                              274.0, -120.0>();
+    constexpr auto clustered = poly::literal<1.0, -4.00000000000001,
+                                             6.00000000000003,
+                                             -4.00000000000003,
+                                             1.00000000000001>();
+
+    for (auto const x : std::array{-0.875, -0.125, 0.125, 0.875}) {
+      expect_ulp(poly::horner, randomish, x, 4);
+      expect_ulp(poly::dorn<2>, randomish, x, 8);
+      expect_ulp(poly::estrin, randomish, x, 8);
+      expect_ulp(poly::compensated, randomish, x, 2);
+    }
+    for (auto const x : std::array{0.875, 1.125, 1.5, 2.25}) {
+      expect_ulp(poly::horner, wilkinson5, x, 64);
+      expect_ulp(poly::dorn<2>, wilkinson5, x, 128);
+      expect_ulp(poly::estrin, wilkinson5, x, 128);
+      expect_ulp(poly::compensated, wilkinson5, x, 16);
+    }
+    // Around clustered roots the correctly rounded value is close enough to zero
+    // that ULP counts mostly measure exponent-bin changes.  Keep those cases in
+    // the corpus, but assert absolute forward-error envelopes instead.
+    for (auto const x : std::array{0.999, 1.0, 1.001}) {
+      expect_abs(poly::horner, clustered, x, 2.0e-16);
+      expect_abs(poly::motzkin, clustered, x, 5.0e-16);
+      expect_abs(poly::compensated, clustered, x, 5.0e-20);
+    }
+  };
 }

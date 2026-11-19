@@ -26,6 +26,7 @@ struct knuth_unit_circle_t {};
 struct motzkin_t {};
 struct multivariate_horner_t {};
 struct estrin_t {};
+struct compensated_t {};
 template <int K> struct dorn_t {
   static_assert(K > 1, "Dorn decomposition needs at least two residue classes");
   static constexpr int stride = K;
@@ -38,6 +39,7 @@ inline constexpr algorithm::knuth_unit_circle_t knuth_unit_circle{};
 inline constexpr algorithm::motzkin_t motzkin{};
 inline constexpr algorithm::multivariate_horner_t multivariate_horner{};
 inline constexpr algorithm::estrin_t estrin{};
+inline constexpr algorithm::compensated_t compensated{};
 template <int K> inline constexpr algorithm::dorn_t<K> dorn{};
 
 template <typename T> struct polynomial_subject_traits;
@@ -2183,6 +2185,26 @@ template <typename Algorithm, typename Subject, typename X>
   }(scheme_prepare(algorithm, subject));
 }
 
+template <typename P, typename X>
+  requires coefficient_polynomial_subject<P> && horner_evaluable_at<P, X> &&
+           std::floating_point<scalar_component_t<eval_result_t<P, X>>>
+[[nodiscard]] constexpr auto compensated_error_bound(P const &p,
+                                                     X const &xmax) {
+  using bound_t = error_bound_value_t<P, X>;
+  using roundoff_t = error_scalar_t<eval_result_t<P, X>>;
+  constexpr auto degree = polynomial_subject_traits_t<P>::degree;
+  if constexpr (degree == 0) {
+    (void)xmax;
+    return roundoff_trace<bound_t, roundoff_t>{coefficient_by_degree<0>(p)}
+        .error_bound();
+  } else {
+    auto const gamma_2n = gamma<bound_t, roundoff_t>(
+        static_cast<std::size_t>(2 * degree));
+    return (unit_roundoff<bound_t, roundoff_t>() + (gamma_2n * gamma_2n)) *
+           polynomial_value_bound<bound_t>(p, xmax);
+  }
+}
+
 template <typename Bound> struct value_and_error_bound {
   Bound value{};
   Bound error{};
@@ -2240,6 +2262,99 @@ template <typename Selector, typename P, typename X, typename... Remaining>
            (gamma<bound_t, roundoff_t>(ops) * (bounds.value + bounds.error));
   }
 }
+
+template <typename T> struct eft_pair {
+  T value;
+  T error;
+};
+
+template <typename T> [[nodiscard]] constexpr auto splitter() -> T {
+  static_assert(std::numeric_limits<T>::radix == 2,
+                "two_prod splitting requires a binary floating-point type");
+  constexpr auto split_bits = (std::numeric_limits<T>::digits + 1) / 2;
+  auto value = T{1};
+  for (auto i = 0; i < split_bits; ++i) {
+    value *= T{2};
+  }
+  return value + T{1};
+}
+
+template <typename T> [[nodiscard]] constexpr auto split(T a) -> eft_pair<T> {
+  auto const c = splitter<T>() * a;
+  auto const abig = c - a;
+  auto const high = c - abig;
+  auto const low = a - high;
+  return {.value = high, .error = low};
+}
+
+template <typename T>
+[[nodiscard]] constexpr auto two_sum(T a, T b) -> eft_pair<T> {
+  auto const s = a + b;
+  auto const bb = s - a;
+  auto const err = (a - (s - bb)) + (b - bb);
+  return {.value = s, .error = err};
+}
+
+template <typename T>
+[[nodiscard]] constexpr auto two_prod(T a, T b) -> eft_pair<T> {
+  auto const p = a * b;
+  if constexpr (polygnition::fma_is_fused_v<T>) {
+    if (!std::is_constant_evaluated()) {
+      return {.value = p, .error = polygnition::fma(a, b, -p)};
+    }
+  }
+
+  auto const as = split(a);
+  auto const bs = split(b);
+  auto const err = ((as.value * bs.value - p) + as.value * bs.error +
+                    as.error * bs.value) +
+                   as.error * bs.error;
+  return {.value = p, .error = err};
+}
+
+template <typename P, typename Var, typename Return, std::size_t... I>
+[[nodiscard]] constexpr auto compensated_horner_indexed(
+    P const &p, Var const &x, std::index_sequence<I...>) -> Return {
+  if constexpr (sizeof...(I) == 0) {
+    (void)x;
+    return lift_coefficient<Return>(p[0]);
+  } else {
+    auto r = lift_coefficient<Return>(p[0]);
+    auto e = Return{};
+    auto const xc = lift_coefficient<Return>(x);
+    ([&] {
+      auto const product = two_prod(r, xc);
+      auto const sum = two_sum(product.value,
+                               lift_coefficient<Return>(p[I + 1]));
+      e = polygnition::fma(e, xc, product.error + sum.error);
+      r = sum.value;
+    }(),
+     ...);
+    return r + e;
+  }
+}
+
+template <>
+struct evaluation_scheme_impl<algorithm::compensated_t>
+    : evaluation_scheme_base<algorithm::compensated_t> {
+  template <typename Compute, typename P, typename Var>
+    requires coefficient_polynomial_subject<P> && arithmetic<Var> &&
+             std::floating_point<Compute>
+  [[nodiscard]] static constexpr auto eval(P const &p, Var const &x) {
+    constexpr auto degree = polynomial_subject_traits_t<P>::degree;
+    return compensated_horner_indexed<P, Var, Compute>(
+        p, x, std::make_index_sequence<static_cast<std::size_t>(degree)>{});
+  }
+
+  template <typename P, typename X>
+    requires requires(P const &p, X const &xmax) {
+      compensated_error_bound(p, xmax);
+    }
+  [[nodiscard]] static constexpr auto error_bound(algorithm::compensated_t,
+                                                  P const &p, X const &xmax) {
+    return compensated_error_bound(p, xmax);
+  }
+};
 
 } // namespace detail
 

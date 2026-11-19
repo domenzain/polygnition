@@ -119,6 +119,7 @@ struct response_t {
 | `poly::knuth` | Real-coefficient polynomials evaluated at `std::complex<T>` points. |
 | `poly::knuth_unit_circle` | Real coefficients at an argument the caller knows has unit modulus. |
 | `poly::motzkin` | Degree-4 floating-point polynomials with a non-zero leading coefficient, especially static quartics whose constexpr cancellation estimate is safe or runtime quartics preprocessed once with `poly::preprocess_motzkin`. |
+| `poly::compensated` | Error-free-transform Horner for users who want a high-accuracy explicit path while staying constexpr-friendly in C++23. |
 | `poly::multivariate_horner` | Polynomials whose coefficients are themselves callable polynomials. |
 
 ## Algebra helpers
@@ -168,6 +169,14 @@ value or reference. Built-in polynomial types additionally provide
 `p.template coeff<Degree>()` for compile-time degree checks.
 `polynomial_subject_traits` describes subject metadata and does not customize
 ordinary coefficient access.
+
+The `poly::compensated` strategy implements an error-free-transform Horner path
+using Dekker `two_prod`/`two_sum`, avoiding a dependency on `std::fma` for
+constexpr C++23. `test_accuracy_contracts` keeps a small corpus of randomish,
+Wilkinson-like, and clustered-root polynomials and asserts per-strategy accuracy
+envelopes. Near clustered roots it uses absolute forward-error envelopes because
+ULP counts around zero mostly measure exponent-bin changes rather than useful
+relative accuracy.
 
 ## Taylor series
 
