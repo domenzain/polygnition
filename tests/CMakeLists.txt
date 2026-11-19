@@ -77,6 +77,15 @@ if (Python3_Interpreter_FOUND)
   )
 endif()
 
+if (Python3_Interpreter_FOUND)
+  add_test(
+    NAME test_latency_tuning_fit
+    COMMAND ${CMAKE_COMMAND} -E env PYTHONDONTWRITEBYTECODE=1
+            ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/check_latency_tuning_fit.py
+            ${PROJECT_SOURCE_DIR}/benchmark/fit_latency_tuning.py
+  )
+endif()
+
 if (Python3_Interpreter_FOUND AND
     CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND
     CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64|amd64")

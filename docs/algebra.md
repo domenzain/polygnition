@@ -189,3 +189,7 @@ forms. The code-generation contract additionally compares composed Chebyshev
 evaluation with a directly written literal, requiring the same instruction
 shape and no runtime composition calls or branches. Existing numerical,
 roundoff, SIMD, batching, and strategy tests continue to cover scalar behavior.
+
+[The retuning report](retuning.md) records the runtime alternatives, measurements
+on Coffee Lake and Zen 3, and the distinction between preparation cost and
+repeated evaluation cost.

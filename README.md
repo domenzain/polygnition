@@ -335,6 +335,11 @@ strategies. `include/polygnition/detail/profile_tuning.inc` is the sole
 checked-in tuning data. `benchmark/fit_batch_tuning.py` validates probe runs and
 prints patch-ready throughput rows for one profile width without rewriting the
 other measured decisions.
+`benchmark/compare_revisions.py --calibrate` measures scalar dependency chains
+with rotating strategy order; `benchmark/fit_latency_tuning.py` fits their
+latency rows. The same comparison harness validates public operations in
+separate runs. See [the retuning report](docs/retuning.md) for the method and
+measured results.
 
 Automatic dispatch is inspectable without reaching into implementation detail:
 `poly::selected_algorithm_t<P, X>` names the default point-evaluation strategy
