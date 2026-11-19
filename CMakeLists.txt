@@ -4,6 +4,7 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 option(ENABLE_TESTING "Build tests" OFF)
 option(BENCHMARK "Build benchmarks" OFF)
+option(POLYGNITION_BUILD_EXAMPLES "Build examples" ${PROJECT_IS_TOP_LEVEL})
 set(POLYGNITION_TARGET_PROFILE "" CACHE STRING
     "Target tuning profile (0..5); empty selects the library default")
 set_property(CACHE POLYGNITION_TARGET_PROFILE PROPERTY STRINGS 0 1 2 3 4 5)
@@ -35,6 +36,10 @@ endif()
 if (ENABLE_TESTING)
   enable_testing()
   add_subdirectory(tests)
+endif()
+
+if (POLYGNITION_BUILD_EXAMPLES)
+  add_subdirectory(examples)
 endif()
 
 if (BENCHMARK)
