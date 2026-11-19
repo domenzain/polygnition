@@ -363,6 +363,9 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
+Google Benchmark based suites are built only when `benchmark::benchmark` is
+available or `POLYGNITION_FETCH_GOOGLE_BENCHMARK=ON` is supplied.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
