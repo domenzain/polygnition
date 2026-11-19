@@ -689,4 +689,11 @@ int main() {
     ut::expect(zero_constant_threw);
     ut::expect(leading_zero_threw);
   };
+  ut::test("monic_reduction_can_discard_the_quotient") = [] {
+    auto const p = poly::polynomial_t{1, 2, 3, 4, 5};
+    ut::expect(poly::remainder_monic(p, poly::literal<1, 0, -4>()) ==
+               poly::literal<12, 33>());
+    ut::expect(ut::throws<std::invalid_argument>(
+        [&] { (void)poly::remainder_monic(p, poly::literal<2, 0, 1>()); }));
+  };
 }

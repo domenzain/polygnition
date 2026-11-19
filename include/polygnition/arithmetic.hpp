@@ -500,7 +500,7 @@ template <typename P>
 // TAOCP vol. 2, §4.6.1, Algorithm D (p. 421). Step D2 normalizes the
 // leading term and subtracts its shifted divisor. Monic division uses the
 // identity for normalization, so the reduction also works over rings.
-template <typename R, typename Numerator,
+template <typename R, bool KeepQuotient = true, typename Numerator,
           typename Divisor, typename Normalize>
 [[nodiscard]] constexpr auto
 reduce_polynomials(Numerator const &u, Divisor const &f, Normalize normalize) {
@@ -512,7 +512,10 @@ reduce_polynomials(Numerator const &u, Divisor const &f, Normalize normalize) {
   });
 
   if constexpr (N < M) {
-    return std::pair{polynomial_t<R, 0>{R{}}, scratch};
+    if constexpr (KeepQuotient)
+      return std::pair{polynomial_t<R, 0>{R{}}, scratch};
+    else
+      return scratch;
   } else {
     constexpr int quotient_degree = N - M;
     for (std::size_t k = 0; k <= quotient_degree; ++k) {
@@ -530,10 +533,14 @@ reduce_polynomials(Numerator const &u, Divisor const &f, Normalize normalize) {
                           remainder.begin());
     }
 
-    polynomial_t<R, quotient_degree> quotient{};
-    std::ranges::copy_n(scratch.begin(), quotient_degree + 1,
-                        quotient.begin());
-    return std::pair{quotient, remainder};
+    if constexpr (KeepQuotient) {
+      polynomial_t<R, quotient_degree> quotient{};
+      std::ranges::copy_n(scratch.begin(), quotient_degree + 1,
+                          quotient.begin());
+      return std::pair{quotient, remainder};
+    } else {
+      return remainder;
+    }
   }
 }
 
@@ -584,7 +591,7 @@ template <typename Numerator, typename Divisor>
   });
 }
 
-template <typename Numerator, typename Divisor>
+template <bool KeepQuotient = true, typename Numerator, typename Divisor>
   requires extended_polynomial_operand<Numerator> &&
            extended_polynomial_operand<Divisor> &&
            requires {
@@ -609,7 +616,7 @@ template <typename Numerator, typename Divisor>
     throw std::invalid_argument{"polygnition monic division requires a leading "
                                 "divisor coefficient of one"};
   }
-  return reduce_polynomials<R>(
+  return reduce_polynomials<R, KeepQuotient>(
       u, f, [](R const &coefficient) { return coefficient; });
 }
 
@@ -711,6 +718,21 @@ template <typename Numerator, typename Divisor>
   constexpr auto kernel = []<typename U, typename F>(U const &numerator,
                                                      F const &divisor) {
     return detail::divide_monic_polynomials(numerator, divisor);
+  };
+  return detail::constexpr_lifted<kernel>(u, f);
+}
+
+// The same monic reduction, retaining only the remainder. No quotient object
+// is constructed. Useful when the divisor describes a set of evaluation points.
+template <typename Numerator, typename Divisor>
+  requires requires(Numerator const &u, Divisor const &f) {
+    detail::divide_monic_polynomials<false>(u, f);
+  }
+[[nodiscard]] constexpr auto remainder_monic(Numerator const &u,
+                                             Divisor const &f) {
+  constexpr auto kernel = []<typename U, typename F>(U const &numerator,
+                                                     F const &divisor) {
+    return detail::divide_monic_polynomials<false>(numerator, divisor);
   };
   return detail::constexpr_lifted<kernel>(u, f);
 }
