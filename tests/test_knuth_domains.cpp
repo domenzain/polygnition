@@ -10,6 +10,67 @@ namespace ut = boost::ut;
 using complex_t = std::complex<double>;
 
 namespace {
+struct indexed_simd {
+  using value_type = double;
+  std::array<double, 2> value{};
+
+  constexpr indexed_simd() = default;
+  constexpr indexed_simd(double scalar) : value{scalar, scalar} {}
+  constexpr indexed_simd(double first, double second)
+      : value{first, second} {}
+
+  [[nodiscard]] static constexpr auto size() -> std::size_t { return 2; }
+
+  [[nodiscard]] constexpr auto operator[](std::size_t i) const -> double {
+    return value[i];
+  }
+
+  friend constexpr auto operator+(indexed_simd a, indexed_simd b)
+      -> indexed_simd {
+    return {a[0] + b[0], a[1] + b[1]};
+  }
+  friend constexpr auto operator-(indexed_simd a, indexed_simd b)
+      -> indexed_simd {
+    return {a[0] - b[0], a[1] - b[1]};
+  }
+  friend constexpr auto operator-(indexed_simd a) -> indexed_simd {
+    return {-a[0], -a[1]};
+  }
+  friend constexpr auto operator*(indexed_simd a, indexed_simd b)
+      -> indexed_simd {
+    return {a[0] * b[0], a[1] * b[1]};
+  }
+};
+
+struct opaque_simd {
+  using value_type = double;
+  double value{};
+
+  constexpr opaque_simd() = default;
+  constexpr opaque_simd(double scalar) : value{scalar} {}
+
+  [[nodiscard]] static constexpr auto size() -> std::size_t { return 2; }
+
+  friend constexpr auto operator+(opaque_simd a, opaque_simd b)
+      -> opaque_simd {
+    return {a.value + b.value};
+  }
+  friend constexpr auto operator-(opaque_simd a, opaque_simd b)
+      -> opaque_simd {
+    return {a.value - b.value};
+  }
+  friend constexpr auto operator-(opaque_simd a) -> opaque_simd {
+    return {-a.value};
+  }
+  friend constexpr auto operator*(opaque_simd a, opaque_simd b)
+      -> opaque_simd {
+    return {a.value * b.value};
+  }
+};
+
+static_assert(polygnition::simd_like<indexed_simd>);
+static_assert(polygnition::simd_like<opaque_simd>);
+
 constexpr auto linear = poly::polynomial_t{1e-200, 2e-200};
 constexpr auto linear_value = poly::evaluate(
     poly::knuth, linear, polygnition::split_complex<double>{1e308, -1e308});
@@ -50,6 +111,26 @@ int main() {
         unit_values_match_reference<2>() && unit_values_match_reference<7>() &&
         unit_values_match_reference<32>() &&
         unit_values_match_reference<128>());
+  };
+
+  ut::test("knuth_guards_custom_simd_lanes") = [] {
+    auto const indexed = poly::evaluate(
+        poly::knuth, quadratic,
+        polygnition::split_complex<indexed_simd>{
+            indexed_simd{1e154, 1e154}, indexed_simd{1e154, 1e154}});
+    ut::expect(std::abs(indexed.real[0] + 2.0) < 1e-14);
+    ut::expect(std::abs(indexed.real[1] + 2.0) < 1e-14);
+    ut::expect(std::abs(indexed.imag[0]) < 1e-14);
+    ut::expect(std::abs(indexed.imag[1]) < 1e-14);
+
+    // A simd_like wrapper may intentionally hide lane access. Its norm cannot
+    // be checked component-wise, so Knuth must conservatively use Horner.
+    auto const opaque = poly::evaluate(
+        poly::knuth, quadratic,
+        polygnition::split_complex<opaque_simd>{opaque_simd{1e154},
+                                                opaque_simd{1e154}});
+    ut::expect(std::abs(opaque.real.value + 2.0) < 1e-14);
+    ut::expect(std::abs(opaque.imag.value) < 1e-14);
   };
 
 }

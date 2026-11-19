@@ -63,6 +63,7 @@ struct coefficient_embedding_traits
 
 template <typename Algorithm>
 struct evaluation_scheme : detail::evaluation_scheme_impl<std::remove_cvref_t<Algorithm>> {};
+template <typename Like, typename Scalar> struct rebind_value_storage_like { using type = Scalar; };
 namespace detail {
 [[nodiscard]] constexpr auto coefficient_storage_index(
     int polynomial_degree, int coefficient_degree) noexcept -> std::size_t {
@@ -454,11 +455,42 @@ inline constexpr bool motzkin_polynomial_is_preprocessable_v =
 
 template <typename T> concept executable_algorithm = true;
 
-template <typename T> struct value_shape {
-  using scalar_type = std::remove_cvref_t<T>;
+enum class complex_structure : unsigned {
+  real,
+  std_complex,
+  split_complex,
 };
-template <typename T> struct value_shape<std::complex<T>> { using scalar_type = T; };
-template <typename T> struct value_shape<split_complex<T>> { using scalar_type = T; };
+
+template <typename T> struct value_shape {
+  using type = std::remove_cvref_t<T>;
+  using scalar_type = scalar_value_type_t<type>;
+  static constexpr auto lane_count = std::size_t{1};
+  static constexpr auto complex = complex_structure::real;
+};
+
+template <simd_like T>
+struct value_shape<T> {
+  using type = std::remove_cvref_t<T>;
+  using scalar_type = typename type::value_type;
+  static constexpr auto lane_count = type::size();
+  static constexpr auto complex = complex_structure::real;
+};
+
+template <typename T> struct value_shape<std::complex<T>> {
+  using type = std::complex<T>;
+  using scalar_type = T;
+  static constexpr auto lane_count = std::size_t{1};
+  static constexpr auto complex = complex_structure::std_complex;
+};
+
+template <typename T> struct value_shape<split_complex<T>> {
+  using type = split_complex<T>;
+  using component_shape = value_shape<std::remove_cvref_t<T>>;
+  using scalar_type = typename component_shape::scalar_type;
+  static constexpr auto lane_count = component_shape::lane_count;
+  static constexpr auto complex = complex_structure::split_complex;
+};
+
 template <typename T, int N>
 struct value_shape<polynomial_t<T, N>> : value_shape<T> {};
 
@@ -470,6 +502,7 @@ using value_shape_t = value_shape<std::remove_cvref_t<T>>;
 
 template <typename T>
 using scalar_component_t = typename value_shape_t<T>::scalar_type;
+
 template <typename T, bool = coefficient_polynomial_subject<
                           std::remove_cvref_t<T>>>
 struct error_scalar {
@@ -488,28 +521,180 @@ using error_scalar_t = typename error_scalar<std::remove_cvref_t<T>>::type;
 template <typename... T>
   requires common_with_all<double, error_scalar_t<T>...>
 using bound_scalar_join_t = common_with_all_t<double, error_scalar_t<T>...>;
-template <typename T> concept lattice_value = arithmetic<T> || complex<T> || split_complex_like<T>;
-template <typename Coeff, typename Var, typename> struct coefficient_embedding_impl {};
+
+template <typename T>
+concept lattice_value = arithmetic<T> || simd_like<T> || complex<T> ||
+                        split_complex_like<T>;
+
+template <typename T> struct value_component_storage {
+  using type = std::remove_cvref_t<T>;
+};
+
+template <typename T> struct value_component_storage<std::complex<T>> {
+  using type = T;
+};
+
+template <typename T> struct value_component_storage<split_complex<T>> {
+  using type = std::remove_cvref_t<T>;
+};
+
+template <typename T>
+using value_component_storage_t =
+    typename value_component_storage<std::remove_cvref_t<T>>::type;
+
+} // namespace detail
+
+template <simd_like Like, typename Scalar>
+struct rebind_value_storage_like<Like, Scalar> {
+  // User SIMD wrappers are not structurally rebindable unless they opt into a
+  // dedicated specialization.  Preserve the wrapper instead of collapsing the
+  // joined shape to a scalar; that keeps previously-supported custom SIMD
+  // variables evaluable even when coefficients promote the scalar type.
+  using type = std::remove_cvref_t<Like>;
+};
+
+namespace detail {
+template <typename Like, typename Scalar>
+using rebind_value_storage_like =
+    ::polygnition::polynomial::rebind_value_storage_like<Like, Scalar>;
+
+template <typename Like, typename Scalar>
+using rebind_value_storage_like_t = typename ::polygnition::polynomial::
+    rebind_value_storage_like<std::remove_cvref_t<Like>, Scalar>::type;
+
+template <complex_structure A, complex_structure B, std::size_t LaneCount>
+[[nodiscard]] consteval auto join_complex_structure() -> complex_structure {
+  if constexpr (A == complex_structure::split_complex ||
+                B == complex_structure::split_complex) {
+    return complex_structure::split_complex;
+  } else if constexpr (A == complex_structure::std_complex ||
+                       B == complex_structure::std_complex) {
+    // std::complex remains the scalar boundary representation. Once a joined
+    // shape needs lanes, the compute representation is canonical split-complex
+    // SoA so lanes can be transported structurally.
+    if constexpr (LaneCount > 1) {
+      return complex_structure::split_complex;
+    } else {
+      return complex_structure::std_complex;
+    }
+  } else {
+    return complex_structure::real;
+  }
+}
+
+template <typename A, typename B, typename = void> struct joined_value_shape {};
+
+template <typename A, typename B>
+  requires lattice_value<A> && lattice_value<B> &&
+           common_with_all<scalar_component_t<A>, scalar_component_t<B>>
+struct joined_value_shape<A, B, void> {
+  using a_shape = value_shape_t<A>;
+  using b_shape = value_shape_t<B>;
+  using scalar_type = common_with_all_t<typename a_shape::scalar_type,
+                                        typename b_shape::scalar_type>;
+  static constexpr auto lane_count = a_shape::lane_count > b_shape::lane_count
+                                         ? a_shape::lane_count
+                                         : b_shape::lane_count;
+  static constexpr auto complex = join_complex_structure<a_shape::complex,
+                                                         b_shape::complex,
+                                                         lane_count>();
+  // Equal lane counts deliberately keep the coefficient-side wrapper.  That
+  // preserves an explicit compute storage choice from the coefficient shape;
+  // callers that need a different mixed-SIMD tie-break can specialize the
+  // rebinding traits above.
+  using lane_source = std::conditional_t<
+      (a_shape::lane_count >= b_shape::lane_count), value_component_storage_t<A>,
+      value_component_storage_t<B>>;
+  using type = joined_value_shape<A, B, void>;
+};
+
+template <typename A, typename B>
+using joined_value_shape_t = typename joined_value_shape<
+    std::remove_cvref_t<A>, std::remove_cvref_t<B>>::type;
+
+template <complex_structure Structure, typename Scalar, std::size_t LaneCount,
+          typename LaneSource = void>
+struct compose_value_shape {
+  using type = rebind_value_storage_like_t<LaneSource, Scalar>;
+};
+
+template <complex_structure Structure, std::size_t LaneCount>
+concept composable_value_shape =
+    Structure != complex_structure::std_complex || LaneCount == 1;
+
+template <typename Scalar, std::size_t LaneCount, typename LaneSource>
+  requires(LaneCount == 1)
+struct compose_value_shape<complex_structure::std_complex, Scalar, LaneCount,
+                           LaneSource> {
+  using type = std::complex<Scalar>;
+};
+
+template <typename Scalar, std::size_t LaneCount, typename LaneSource>
+struct compose_value_shape<complex_structure::split_complex, Scalar, LaneCount,
+                           LaneSource> {
+  using component = rebind_value_storage_like_t<LaneSource, Scalar>;
+  using type = split_complex<component>;
+};
+
+template <complex_structure Structure, typename Scalar, std::size_t LaneCount,
+          typename LaneSource = void>
+using compose_value_shape_t =
+    typename compose_value_shape<Structure, Scalar, LaneCount, LaneSource>::type;
+
+template <typename Coeff, typename Var, typename>
+struct coefficient_embedding_impl {};
+
 template <typename Coeff, typename Var>
-  requires (!coefficient_polynomial_subject<Var>) && requires { std::declval<Coeff>() * std::declval<Var>(); } &&
-           (!lattice_value<Coeff> || !lattice_value<Var>)
+  requires(!coefficient_polynomial_subject<Var>) &&
+          requires { typename joined_value_shape_t<Coeff, Var>; } &&
+          composable_value_shape<joined_value_shape_t<Coeff, Var>::complex,
+                                 joined_value_shape_t<Coeff, Var>::lane_count>
+struct coefficient_embedding_impl<Coeff, Var, void> {
+  using joined_shape = joined_value_shape_t<Coeff, Var>;
+  using type = compose_value_shape_t<joined_shape::complex,
+                                     typename joined_shape::scalar_type,
+                                     joined_shape::lane_count,
+                                     typename joined_shape::lane_source>;
+};
+
+template <typename Coeff, typename Var>
+  requires(!coefficient_polynomial_subject<Var>) &&
+          (!requires { typename joined_value_shape_t<Coeff, Var>; }) &&
+          requires { std::declval<Coeff>() * std::declval<Var>(); }
 struct coefficient_embedding_impl<Coeff, Var, void> {
   using type = decltype(std::declval<Coeff>() * std::declval<Var>());
 };
+
+template <typename A, typename B>
+[[nodiscard]] consteval auto coefficient_lattice_joinable() -> bool {
+  if constexpr (lattice_value<A> && lattice_value<B> &&
+                requires { typename joined_value_shape_t<A, B>; }) {
+    using joined_shape = joined_value_shape_t<A, B>;
+    return composable_value_shape<joined_shape::complex,
+                                  joined_shape::lane_count>;
+  } else {
+    return false;
+  }
+}
+
 template <typename A, typename B, typename = void> struct coefficient_join {};
+
 template <typename A, typename B>
-  requires common_with_all<A, B> && (!lattice_value<A> || !lattice_value<B>)
-struct coefficient_join<A, B, void> { using type = common_with_all_t<A, B>; };
-template <typename A, typename B>
-  requires lattice_value<A> && lattice_value<B>
+  requires(coefficient_lattice_joinable<A, B>())
 struct coefficient_join<A, B, void> {
-  using scalar = common_with_all_t<scalar_component_t<A>, scalar_component_t<B>>;
-  using type = std::conditional_t<split_complex_like<A> || split_complex_like<B>, split_complex<scalar>,
-                std::conditional_t<complex<A> || complex<B>, std::complex<scalar>, scalar>>;
+  using joined_shape = joined_value_shape_t<A, B>;
+  using type = compose_value_shape_t<joined_shape::complex,
+                                     typename joined_shape::scalar_type,
+                                     joined_shape::lane_count,
+                                     typename joined_shape::lane_source>;
 };
-template <typename Coeff, typename Var>
-  requires lattice_value<Coeff> && lattice_value<Var>
-struct coefficient_embedding_impl<Coeff, Var, void> : coefficient_join<Coeff, Var> {};
+
+template <typename A, typename B>
+  requires(!coefficient_lattice_joinable<A, B>() && common_with_all<A, B>)
+struct coefficient_join<A, B, void> {
+  using type = common_with_all_t<A, B>;
+};
+
 template <typename A, typename B>
 using coefficient_join_t = typename coefficient_join<
     std::remove_cvref_t<A>, std::remove_cvref_t<B>>::type;
@@ -577,6 +762,7 @@ struct coefficient_embedding_impl<
           Coeff, polynomial_coefficient_t<Var>>::type,
       traits::degree>;
 };
+
 template <typename Coeff, typename Var>
 using coefficient_embedding_t =
     typename coefficient_embedding_traits<std::remove_cvref_t<Coeff>,
@@ -699,6 +885,8 @@ template <typename Return, typename Source>
   if constexpr (complex_lattice_value<return_type> ||
                 complex_lattice_value<source_type>) {
     return false;
+  } else if constexpr (simd_like<return_type> && !simd_like<source_type>) {
+    return std::convertible_to<Source const &, scalar_value_type_t<return_type>>;
   } else if constexpr (std::convertible_to<Source const &, Return>) {
     return true;
   } else {
@@ -717,7 +905,11 @@ template <typename Return, typename Source>
 [[nodiscard]] constexpr auto lift_real_storage(Source const &source) -> Return {
   using return_type = std::remove_cvref_t<Return>;
   using source_type = std::remove_cvref_t<Source>;
-  if constexpr (std::convertible_to<Source const &, Return>) {
+  if constexpr (simd_like<return_type> && !simd_like<source_type> &&
+                std::convertible_to<Source const &,
+                                    scalar_value_type_t<return_type>>) {
+    return return_type{static_cast<scalar_value_type_t<return_type>>(source)};
+  } else if constexpr (std::convertible_to<Source const &, Return>) {
     return static_cast<Return>(source);
   } else {
     return Return{} + source;
@@ -1228,6 +1420,28 @@ template <typename Component>
     -> bool {
   if constexpr (std::floating_point<Component>) {
     return knuth_component_in_range(x) && knuth_component_in_range(y);
+  } else if constexpr (simd_like<Component>) {
+    using scalar = typename Component::value_type;
+    if constexpr (std::integral<scalar>) {
+      // Integer lanes retain the coefficient ring's arithmetic contract.
+      return true;
+    } else if constexpr (
+        std::floating_point<scalar> &&
+        requires(Component const &value, std::size_t i) {
+          { value[i] } -> std::convertible_to<scalar>;
+        }) {
+      for (std::size_t i = 0; i < Component::size(); ++i) {
+        if (!knuth_component_in_range(static_cast<scalar>(x[i])) ||
+            !knuth_component_in_range(static_cast<scalar>(y[i])))
+          return false;
+      }
+      return true;
+    } else {
+      // A custom floating SIMD type without lane access cannot be checked
+      // component-wise. Force the checked Horner fallback rather than
+      // forming a potentially overflowing SIMD norm.
+      return false;
+    }
   } else {
     // Custom scalar algebras and roundoff traces define their own arithmetic.
     return true;

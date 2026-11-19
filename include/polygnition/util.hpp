@@ -1,4 +1,6 @@
 #pragma once
+#include <array>
+#include <bit>
 #include <cmath>
 #include <complex>
 #include <concepts>
@@ -41,6 +43,8 @@ inline constexpr detail::tag_invoke_t tag_invoke{};
 
 template <typename T>
 concept arithmetic = std::is_arithmetic_v<std::remove_cvref_t<T>>;
+
+
 namespace detail {
 template <typename T>
 inline constexpr auto has_native_fma_v = [] {
