@@ -246,6 +246,13 @@ int main() {
         poly::detail::coefficient_polynomial_subject<subject const &>);
     static_assert(std::ranges::random_access_range<subject const>);
     static_assert(poly::evaluate(poly::horner, quadratic, 4.0) == 27.0);
+    static_assert(p[0] == p.coeff(1));
+    static_assert(p[1] == p.coeff(0));
+    static_assert(p == dense);
+    static_assert(poly::effective_degree(p) == 1);
+    static_assert(poly::detail::polynomial_subject<trait_only_subject>);
+    static_assert(
+        !poly::detail::coefficient_polynomial_subject<trait_only_subject>);
   };
 
   ut::test("horner_uint32_modular_degree4") = [] {

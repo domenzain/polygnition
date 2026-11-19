@@ -32,6 +32,7 @@ function(polygnition_add_test name)
 endfunction()
 
 polygnition_add_test(test_polynomial_api)
+polygnition_add_test(test_polynomial_arithmetic)
 polygnition_add_test(test_evaluation)
 polygnition_add_test(test_embedding)
 polygnition_add_test(test_readme_examples)

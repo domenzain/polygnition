@@ -173,17 +173,23 @@ template <polynomial_t P>
 
 namespace detail {
 
+struct extend_grading {
+  static constexpr int priority = 0;
+};
+
 template <typename Coefficient, int Degree>
 struct polynomial_subject_defaults {
   using coefficient_type = Coefficient;
 
   static constexpr int degree = Degree;
+  template <typename R, int D> using rebind = polynomial_t<R, D>;
+  using grading = extend_grading;
 
 };
 
 } // namespace detail
 
-using detail::polynomial_subject_defaults;
+using detail::extend_grading, detail::polynomial_subject_defaults;
 
 template <typename T, int N>
 struct polynomial_subject_traits<polynomial_t<T, N>>
@@ -206,6 +212,10 @@ using polynomial_subject_traits_t = ::polygnition::polynomial::polynomial_subjec
 template <typename T>
 concept polynomial_subject = requires {
   typename polynomial_subject_traits_t<T>::coefficient_type;
+  typename polynomial_subject_traits_t<T>::grading;
+  typename polynomial_subject_traits_t<T>::template rebind<
+      typename polynomial_subject_traits_t<T>::coefficient_type,
+      polynomial_subject_traits_t<T>::degree>;
   { polynomial_subject_traits_t<T>::degree } ->
       std::convertible_to<int>;
 };
@@ -234,9 +244,23 @@ concept coefficient_polynomial_subject =
           typename polynomial_subject_traits_t<T>::coefficient_type>;
     };
 
+template <typename T>
+concept graded_polynomial_operand = coefficient_polynomial_subject<T>;
+
 template <typename P>
 using polynomial_coefficient_t =
     typename polynomial_subject_traits_t<P>::coefficient_type;
+
+template <typename Coefficients>
+[[nodiscard]] constexpr auto
+effective_degree_from_coefficients(Coefficients const &coefficients,
+                                   int static_degree) noexcept -> int {
+  auto const zero = []<typename T>(T const &value)
+      noexcept(noexcept(value == T{})) { return value == T{}; };
+  auto const first_nonzero = std::ranges::find_if_not(coefficients, zero);
+  return static_degree -
+         static_cast<int>(first_nonzero - std::ranges::begin(coefficients));
+}
 
 template <typename T> struct value_shape {
   using scalar_type = std::remove_cvref_t<T>;
@@ -252,6 +276,7 @@ using value_shape_t = value_shape<std::remove_cvref_t<T>>;
 
 template <typename T>
 using scalar_component_t = typename value_shape_t<T>::scalar_type;
+
 template <typename T> concept lattice_value = arithmetic<T>;
 template <typename Coeff, typename Var, typename> struct coefficient_embedding_impl {};
 template <typename Coeff, typename Var>
@@ -273,6 +298,10 @@ struct coefficient_join<A, B, void> {
 template <typename Coeff, typename Var>
   requires lattice_value<Coeff> && lattice_value<Var>
 struct coefficient_embedding_impl<Coeff, Var, void> : coefficient_join<Coeff, Var> {};
+template <typename A, typename B>
+using coefficient_join_t = typename coefficient_join<
+    std::remove_cvref_t<A>, std::remove_cvref_t<B>>::type;
+
 template <typename Coeff, typename Var>
 using coefficient_embedding_t =
     typename coefficient_embedding_traits<std::remove_cvref_t<Coeff>,
@@ -286,6 +315,16 @@ using eval_result_t = typename subject_eval_result<P, Var>::type;
 template <typename P, typename Var>
 concept horner_evaluable_at = coefficient_polynomial_subject<P> &&
                               requires { typename eval_result_t<P, Var>; };
+template <int Degree, typename P>
+  requires coefficient_polynomial_subject<P>
+[[nodiscard]] constexpr auto coefficient_by_degree(P const &p) noexcept
+    -> polynomial_coefficient_t<P> {
+  constexpr int degree = polynomial_subject_traits_t<P>::degree;
+  static_assert(Degree >= 0, "coefficient degree must be non-negative");
+  static_assert(Degree <= degree,
+                "coefficient degree exceeds polynomial degree");
+  return p.coeff(Degree);
+}
 template <typename Return, typename Source>
 [[nodiscard]] consteval auto real_storage_liftable_to_impl() -> bool {
   using return_type = std::remove_cvref_t<Return>;
@@ -321,6 +360,12 @@ using coefficient_lift_traits = ::polygnition::polynomial::coefficient_lift_trai
 template <typename Return>
 concept custom_coefficient_lift =
     coefficient_lift_traits<std::remove_cvref_t<Return>>::custom;
+
+template <typename A, typename B>
+concept same_grading_family =
+    coefficient_polynomial_subject<A> && coefficient_polynomial_subject<B> &&
+    std::same_as<typename polynomial_subject_traits_t<A>::grading,
+                 typename polynomial_subject_traits_t<B>::grading>;
 
 template <typename Return, typename Coeff>
 [[nodiscard]] consteval auto coefficient_liftable_to_impl() -> bool {
@@ -520,6 +565,23 @@ struct subject_eval_result<P, Var, void>
               std::make_index_sequence<
                   polynomial_subject_traits_t<P>::degree>{}))> {};
 
+template <int Degree, typename P>
+[[nodiscard]] constexpr auto coefficient_by_degree_or_zero(P const &p) noexcept
+    -> polynomial_coefficient_t<P> {
+  using value_type = polynomial_coefficient_t<P>;
+  if constexpr (Degree > polynomial_subject_traits_t<P>::degree) {
+    return value_type{};
+  } else {
+    return coefficient_by_degree<Degree>(p);
+  }
+}
+
+template <typename A, typename B>
+concept same_coefficient_grading =
+    coefficient_polynomial_subject<A> && coefficient_polynomial_subject<B> &&
+    std::same_as<typename polynomial_subject_traits_t<A>::grading,
+                 typename polynomial_subject_traits_t<B>::grading>;
+
 } // namespace detail
 
 template <std::size_t I, typename T, int N>
@@ -556,6 +618,60 @@ template <std::size_t I, polynomial_t P>
   static_assert(I < static_poly<P>::size(),
                 "coefficient index exceeds polynomial storage");
   return static_poly<P>::value[I];
+}
+
+// Equality is structural: the static degree and every coefficient must match.
+// Use same_polynomial where leading-zero storage should be ignored.
+template <typename A, typename B>
+  requires detail::coefficient_polynomial_subject<A> && detail::coefficient_polynomial_subject<B>
+[[nodiscard]] constexpr auto operator==(A const &a, B const &b) -> bool {
+  constexpr auto a_degree = detail::polynomial_subject_traits_t<A>::degree;
+  constexpr auto b_degree = detail::polynomial_subject_traits_t<B>::degree;
+  if constexpr (a_degree != b_degree) {
+    return false;
+  } else {
+    return std::ranges::equal(a, b);
+  }
+}
+
+template <typename A, typename B>
+  requires detail::coefficient_polynomial_subject<A> && detail::coefficient_polynomial_subject<B>
+[[nodiscard]] constexpr auto operator!=(A const &a, B const &b) -> bool {
+  return !(a == b);
+}
+
+template <typename A, typename B>
+  requires detail::coefficient_polynomial_subject<A> && detail::coefficient_polynomial_subject<B>
+[[nodiscard]] constexpr auto same_polynomial(A const &a, B const &b) -> bool {
+  constexpr int max_degree = std::max<int>(
+      detail::polynomial_subject_traits_t<A>::degree,
+      detail::polynomial_subject_traits_t<B>::degree);
+  using detail::coefficient_by_degree_or_zero;
+  return [&]<int... D>(std::integer_sequence<int, D...>) {
+    // Sequence the short-circuit checks without nesting an expression per degree.
+    bool equal = true;
+    if constexpr (detail::same_coefficient_grading<
+                      detail::polynomial_coefficient_t<A>,
+                      detail::polynomial_coefficient_t<B>>) {
+      (void)std::initializer_list<bool>{
+          (equal = equal && polynomial::same_polynomial(
+                                coefficient_by_degree_or_zero<D>(a),
+                                coefficient_by_degree_or_zero<D>(b)))...};
+    } else {
+      (void)std::initializer_list<bool>{
+          (equal = equal &&
+                   static_cast<bool>(coefficient_by_degree_or_zero<D>(a) ==
+                                     coefficient_by_degree_or_zero<D>(b)))...};
+    }
+    return equal;
+  }(std::make_integer_sequence<int, max_degree + 1>{});
+}
+
+template <typename P>
+  requires detail::coefficient_polynomial_subject<P>
+[[nodiscard]] constexpr auto effective_degree(P const &p) noexcept -> int {
+  constexpr auto degree = detail::polynomial_subject_traits_t<P>::degree;
+  return detail::effective_degree_from_coefficients(p, degree);
 }
 
 template <typename P, typename X>

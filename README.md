@@ -115,6 +115,10 @@ struct response_t {
 | --- | --- |
 | `poly::horner` | Small degrees, integral rings, custom rings, and the boring reliable baseline. |
 
+Dense polynomials store `[cₙ, …, c₀]`; indexing/ranges use storage order, while
+`coeff<D>()` and `coeff(int)` use degree order. `poly::effective_degree(p)`
+returns the mathematical degree and reports `-1` for the zero polynomial.
+
 A coefficient-bearing polynomial subject is a sized random-access range of
 exactly `degree + 1` coefficients. `p[i]` and iteration follow the dense
 high-to-low storage order `[c_n, ..., c_0]`, while `p.coeff(degree)` provides
