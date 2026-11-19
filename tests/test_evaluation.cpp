@@ -9,6 +9,7 @@
 #include <utility>
 #include <polygnition/dev/helpers.hpp>
 #include <polygnition/poly.hpp>
+#include <polygnition/prepared.hpp>
 #include <polygnition/taylor.hpp>
 
 namespace poly = polygnition::polynomial;
@@ -969,6 +970,7 @@ int main() {
     };
     check([&](auto in, auto out) { (void)poly::evaluate(poly::horner, p, in, out); });
     check([&](auto in, auto out) { (void)poly::evaluate(poly::automatic, p, in, out); });
+    check(poly::prepare(poly::horner, p));
   };
 
   ut::test("batch_descriptors_match_raw_spans") = [] {

@@ -5,6 +5,7 @@
 #include <polygnition/arithmetic.hpp>
 #include <polygnition/knuth_eve.hpp>
 #include <polygnition/poly.hpp>
+#include <polygnition/prepared.hpp>
 #include <polygnition/taylor.hpp>
 #include <span>
 #include <type_traits>
@@ -37,6 +38,13 @@ struct distorted_xy {
   return {.x = p.x * s, .y = p.y * s};
 }
 
+[[nodiscard]] constexpr auto make_radial_model(double const k1, double const k2,
+                                               double const k3,
+                                               double const k4) {
+  return poly::prepare(poly::motzkin,
+                       poly::polynomial_t{k4, k3, k2, k1, 1.0});
+}
+
 struct response_t {
   std::complex<double> h;
   double magnitude_db;
@@ -61,6 +69,14 @@ int main() {
     ut::expect(std::isfinite(xy.x));
     ut::expect(std::isfinite(xy.y));
 
+    auto const model = make_radial_model(-0.041442, 0.026731, -0.009271,
+                                         0.001621);
+    auto const q = 0.25;
+    auto const expected = poly::evaluate(
+        poly::horner,
+        poly::polynomial_t{0.001621, -0.009271, 0.026731, -0.041442, 1.0},
+        q);
+    ut::expect(ut::approx(model(q), expected, 1e-12));
   };
 
   ut::test("readme_filter_response") = [] {

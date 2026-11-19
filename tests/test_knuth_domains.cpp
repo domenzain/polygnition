@@ -2,6 +2,7 @@
 #include <boost/ut.hpp>
 #include <cmath>
 #include <complex>
+#include <polygnition/prepared.hpp>
 #include <polygnition/taylor.hpp>
 #include <span>
 
@@ -79,6 +80,9 @@ constexpr auto quadratic = poly::polynomial_t{1e-308, -2e-154, 3e-308};
 constexpr auto large = polygnition::split_complex<double>{1e154, 1e154};
 constexpr auto quadratic_value = poly::evaluate(poly::knuth, quadratic, large);
 static_assert(quadratic_value.real < -1.99 && quadratic_value.real > -2.01);
+constexpr auto unit =
+    poly::prepare(poly::knuth_unit_circle, poly::literal<1., 2., 3., 4.>());
+static_assert(unit(polygnition::split_complex<double>{0., 1.}).real == 2.);
 static_assert(!poly::evaluatable<poly::algorithm::knuth_unit_circle_t,
                                  decltype(quadratic), poly::dual<complex_t>>);
 
@@ -120,7 +124,8 @@ int main() {
         complex_t{0.5, -0.25}, complex_t{1e154, -1e154},
         complex_t{1.0, 0.0}};
     auto out = std::array<complex_t, xs.size()>{};
-    (void)poly::evaluate(poly::knuth, quadratic, poly::batch_input(xs), poly::batch_output(out));
+    auto const evaluator = poly::prepare(poly::knuth, quadratic);
+    (void)evaluator(poly::batch_input(xs), poly::batch_output(out));
     for (std::size_t i = 0; i < xs.size(); ++i) {
       auto const z = std::complex<long double>{xs[i].real(), xs[i].imag()};
       auto const reference = (static_cast<long double>(quadratic[0]) * z +
@@ -169,4 +174,27 @@ int main() {
     }
   };
 
+  ut::test("unit_circle_prepared_aos_and_split_batches") = [] {
+    auto const p = poly::polynomial_t{1.0, -2.0, 3.0, -4.0, 5.0};
+    auto const prepared = poly::prepare(poly::knuth_unit_circle, p);
+    auto const real = std::array{0.6, -0.8, 1.0, 0.0};
+    auto const imag = std::array{0.8, 0.6, 0.0, -1.0};
+    auto const xs =
+        std::array<complex_t, 4>{complex_t{0.6, 0.8}, complex_t{-0.8, 0.6},
+                                 complex_t{1.0, 0.0}, complex_t{0.0, -1.0}};
+    auto values = std::array<complex_t, 4>{};
+    (void)prepared(poly::batch_input(xs), poly::batch_output(values));
+    auto out_real = std::array<double, 4>{};
+    auto out_imag = std::array<double, 4>{};
+    (void)prepared(poly::split_complex_input(real, imag),
+                   poly::split_complex_output(out_real, out_imag));
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+      ut::expect(std::abs(values[i] - poly::evaluate(poly::horner, p, xs[i])) <
+                 1e-12);
+      ut::expect(std::abs(complex_t{out_real[i], out_imag[i]} - values[i]) <
+                 1e-12);
+    }
+    auto const bound = poly::error_bound(poly::knuth_unit_circle, p, 1.0);
+    ut::expect(bound >= 0.0 && std::isfinite(bound));
+  };
 }

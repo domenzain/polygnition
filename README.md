@@ -76,6 +76,25 @@ struct distorted_xy {
 }
 ```
 
+If the coefficients are calibrated at runtime, preprocess once and keep the
+pixel loop to the evaluation itself:
+
+```cpp
+#include <polygnition/prepared.hpp>
+
+namespace poly = polygnition::polynomial;
+
+[[nodiscard]] constexpr auto make_radial_model(double const k1, double const k2,
+                                               double const k3, double const k4) {
+  return poly::prepare(poly::motzkin,
+                       poly::polynomial_t{k4, k3, k2, k1, 1.0});
+}
+```
+
+`prepare` owns its representation. The Motzkin overload is the only built-in
+representation change: a runtime quartic is preprocessed once into five scalar
+parameters. Direct `evaluate` calls remain unchanged.
+
 ### 2. Filter sweeps: complex polynomial ratios on the unit circle
 
 Interactive EQs, loudspeaker crossovers, control loops, modem filters, and DSP
@@ -191,7 +210,9 @@ every coefficient evaluation and error bound. Explicit
 `polygnition/knuth_eve.hpp` adds a preprocessed Knuth-Eve evaluator for users
 who can supply the roots of the odd part of `p(x + shift)`. Raw polynomials are
 not automatically transformed into Knuth-Eve form because root selection is a
-numerical policy. The preprocessed form supports `evaluate`, `error_bound`, batch evaluation, and automatic selection.
+numerical policy; once a form is preprocessed, though, it is a first-class
+subject for `evaluate`, batch evaluation, `prepare`, and `error_bound`, including
+through `poly::automatic`.
 
 ```cpp
 #include <array>
@@ -216,7 +237,9 @@ computed on the preprocessed quadratic-chain representation, so it stays useful
 even when the source coefficients are no longer in hand.
 
 `bind(strategy, p)` stores the original subject and calls ordinary `evaluate` on
-each invocation. `borrow(strategy, p)` holds the source by reference.
+each invocation; `borrow(strategy, p)` does the same by reference. These can
+repeat preprocessing. Use `prepare` to retain the representation consumed by
+the selected algorithm.
 
 Selection is data-driven but split by kind. `selection_key` includes value
 categories, storage, intent, degree, element widths, SIMD lane count, and

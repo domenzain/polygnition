@@ -3,6 +3,7 @@
 #include <complex>
 #include <limits>
 #include <polygnition/dev/helpers.hpp>
+#include <polygnition/prepared.hpp>
 #include <polygnition/taylor.hpp>
 #include <type_traits>
 
@@ -16,6 +17,7 @@ constexpr auto t6 = poly::literal<32, 0, -48, 0, 18, 0, -1>();
 static_assert(t3(t2) == t6 && t2(t3) == t6);
 static_assert(std::is_empty_v<decltype(t3(t2))>);
 static_assert(std::is_empty_v<decltype(poly::evaluate(poly::estrin, t3, t2))>);
+static_assert(std::is_empty_v<decltype(poly::prepare(poly::horner, t3)(t2))>);
 static_assert(
     std::same_as<poly::selected_algorithm_t<decltype(t3), decltype(t2)>,
                  poly::algorithm::horner_t>);
@@ -178,6 +180,21 @@ int main() {
     ut::expect(jet.coeff(1) == poly::differentiate(p)(0.5));
   };
 
+  ut::test("preprocessed_forms_accept_polynomial_substitution") = [] {
+    constexpr auto quartic = poly::literal<1.0, 2.0, 3.0, 4.0, 5.0>();
+    constexpr auto motzkin = poly::prepare(poly::motzkin, quartic);
+    constexpr auto quintic = poly::literal<2.0, 3.0, 4.0, -7.0, -70.0, -29.0>();
+    constexpr auto eve =
+        poly::preprocess_knuth_eve(quintic, std::array{5.0, -7.0});
+    constexpr auto from_motzkin = motzkin(t2);
+    constexpr auto from_eve = eve(t2);
+    static_assert(decltype(from_motzkin)::degree == 8);
+    static_assert(decltype(from_eve)::degree == 10);
+    for (double t : {-0.5, 0.0, 0.5}) {
+      ut::expect(ut::approx(from_motzkin(t), quartic(t2(t)), 1e-10));
+      ut::expect(ut::approx(from_eve(t), quintic(t2(t)), 1e-10));
+    }
+  };
 
   ut::test("convolution_visits_only_existing_products") = [] {
     using counted = polygnition::dev::counted_scalar;

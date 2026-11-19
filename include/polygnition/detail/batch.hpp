@@ -450,6 +450,18 @@ evaluate_batch_with_transport(Algorithm algorithm, E const &e,
   }
 }
 
+template <typename Evaluator, batch_transport Transport>
+  requires batch_mappable<Evaluator, Transport>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+map_batch(Evaluator evaluator, Transport transport) ->
+    typename Transport::result_type {
+  constexpr auto lanes = static_cast<std::size_t>(
+      default_batch_lane_count<typename Transport::scalar_argument_type>());
+  return map_batch_transport<lanes,
+                             static_cast<std::size_t>(default_batch_unroll)>(
+      evaluator, transport);
+}
+
 } // namespace detail
 
 template <typename T> struct batch_input_t {
@@ -854,6 +866,48 @@ template <typename X, typename R> struct split_complex_soa_batch_storage {
   }
 };
 
+template <typename X, typename R>
+[[nodiscard]] constexpr auto make_batch_transport(batch_input_t<X> input,
+                                                  batch_output_t<R> output) {
+  return contiguous_batch_storage<X, R>{input.values, output.values};
+}
+
+template <typename X, typename R>
+[[nodiscard]] constexpr auto make_batch_transport(std::span<X const> input,
+                                                  std::span<R> output) {
+  return make_batch_transport(batch_input_t<X>{input}, batch_output_t<R>{output});
+}
+
+template <typename X, typename R>
+[[nodiscard]] constexpr auto
+make_batch_transport(split_complex_input_t<X> input,
+                     split_complex_output_t<R> output) {
+  return split_complex_soa_batch_storage<X, R>{
+      input.real, input.imag, output.real, output.imag};
+}
+
+template <typename X, typename R>
+[[nodiscard]] constexpr auto
+make_batch_transport(std::span<X const> real, std::span<X const> imag,
+                     std::span<R> out_real, std::span<R> out_imag) {
+  return make_batch_transport(split_complex_input_t<X>{real, imag},
+                              split_complex_output_t<R>{out_real, out_imag});
+}
+
+template <typename... Args>
+concept batch_transport_arguments = requires(Args... args) {
+  requires batch_transport<decltype(make_batch_transport(args...))>;
+};
+
+template <typename Evaluator, typename... Args>
+  requires batch_transport_arguments<Args...> &&
+           requires(Evaluator evaluator, Args... args) {
+             map_batch(evaluator, make_batch_transport(args...));
+           }
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr decltype(auto)
+map_batch(Evaluator evaluator, Args... args) {
+  return map_batch(evaluator, make_batch_transport(args...));
+}
 
 } // namespace detail
 

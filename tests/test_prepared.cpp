@@ -1,9 +1,60 @@
 #include <array>
 #include <boost/ut.hpp>
+#include <cmath>
+#include <functional>
+#include <polygnition/knuth_eve.hpp>
 #include <polygnition/prepared.hpp>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace poly = polygnition::polynomial;
 namespace ut = boost::ut;
+
+namespace polygnition::test {
+struct partial_scheme_algorithm {};
+struct one_way_algorithm {};
+
+struct one_way_representation {
+  polynomial::polynomial_t<double, 2> coefficients;
+};
+
+inline auto one_way_prepare_count = 0;
+
+template <typename P>
+[[nodiscard]] constexpr auto tag_invoke(polynomial::evaluate_t,
+                                        partial_scheme_algorithm, P const &p,
+                                        double x) {
+  return polynomial::evaluate(polynomial::horner, p, x) + 7.0;
+}
+} // namespace polygnition::test
+
+namespace polygnition::polynomial {
+template <>
+struct evaluation_scheme<polygnition::test::partial_scheme_algorithm> {
+  using scheme_marker = void;
+};
+
+template <> struct evaluation_scheme<polygnition::test::one_way_algorithm> {
+  using scheme_marker = void;
+
+  [[nodiscard]] static auto prepare(polygnition::test::one_way_algorithm,
+                                    polynomial_t<double, 2> const &p) {
+    ++polygnition::test::one_way_prepare_count;
+    return polygnition::test::one_way_representation{p};
+  }
+
+  template <typename, typename Var>
+  using compute_type = detail::coefficient_embedding_t<double, Var>;
+
+  template <typename Compute, typename Var>
+  [[nodiscard]] static constexpr auto
+  eval(polygnition::test::one_way_representation const &rep, Var const &x) {
+    return detail::evaluation_scheme_impl<algorithm::horner_t>::template eval<
+        Compute>(rep.coefficients, x);
+  }
+};
+} // namespace polygnition::polynomial
 
 namespace {
 using quadratic = poly::polynomial_t<double, 2>;
@@ -12,10 +63,38 @@ using quintic = poly::polynomial_t<double, 5>;
 template <typename P>
 concept can_borrow_temporary = requires { poly::borrow(poly::horner, P{}); };
 
+template <typename Algorithm, typename P>
+concept can_prepare =
+    requires(Algorithm algorithm, P p) { poly::prepare(algorithm, p); };
+
+template <typename Algorithm, typename P>
+concept can_bound_source = requires(Algorithm algorithm, P const &p) {
+  poly::error_bound(algorithm, p, 1.0);
+};
+
 static_assert(!can_borrow_temporary<quadratic>);
+static_assert(can_prepare<poly::algorithm::horner_t, quadratic>);
+static_assert(can_prepare<poly::algorithm::motzkin_t, quartic>);
+static_assert(!can_prepare<poly::algorithm::motzkin_t, quadratic>);
+static_assert(!can_bound_source<polygnition::test::one_way_algorithm,
+                                quadratic>);
 constexpr auto static_quadratic = poly::literal<1.0, -2.0, 3.0>();
 constexpr auto static_bound = poly::bind(poly::automatic, static_quadratic);
+constexpr auto static_prepared = poly::prepare(poly::horner, static_quadratic);
 static_assert(sizeof(static_bound) == 1);
+static_assert(sizeof(static_prepared) == 1);
+static_assert(static_bound(0.25) == static_prepared(0.25));
+
+template <typename Evaluator, typename PointEvaluator>
+void expect_pointwise_map(Evaluator const &evaluator,
+                          std::vector<double> const &input,
+                          PointEvaluator const &point_evaluator) {
+  auto output = std::vector<double>(input.size());
+  (void)evaluator(poly::batch_input(input), poly::batch_output(output));
+  for (auto i = std::size_t{}; i < input.size(); ++i) {
+    ut::expect(output[i] == point_evaluator(input[i]));
+  }
+}
 } // namespace
 
 int main() {
@@ -33,4 +112,38 @@ int main() {
     ut::expect(view(0.25) == p(0.25));
   };
 
+  ut::test("preprocessed values remain ordinary prepared inputs") = [] {
+    constexpr auto p = poly::literal<2.0, 3.0, 4.0, -7.0, -70.0, -29.0>();
+    constexpr auto pre = poly::preprocess_knuth_eve(p, std::array{5.0, -7.0});
+    constexpr auto evaluator = poly::prepare(poly::knuth_eve, pre);
+    static_assert(evaluator(0.25) == pre(0.25));
+  };
+
+  ut::test("partial schemes retain their direct customization") = [] {
+    auto const p = quadratic{1.0, -2.0, 3.0};
+    auto const evaluator =
+        poly::bind(polygnition::test::partial_scheme_algorithm{}, p);
+    expect_pointwise_map(evaluator, {-0.5, 0.0, 0.5, 1.0}, evaluator);
+  };
+
+  ut::test("one-way preparation is reused by scalar and batch calls") = [] {
+    auto const p = quadratic{0.1, -0.2, 0.3};
+    polygnition::test::one_way_prepare_count = 0;
+    auto const evaluator =
+        poly::prepare(polygnition::test::one_way_algorithm{}, p);
+    auto const prepared_bound = poly::error_bound(evaluator, 1.0);
+
+    expect_pointwise_map(evaluator, {-0.75, -0.25, 0.0, 0.5, 1.0}, evaluator);
+    auto const x = 0.37;
+    auto const got = evaluator(x);
+    auto const oracle =
+        (static_cast<long double>(p[0]) * static_cast<long double>(x) +
+         static_cast<long double>(p[1])) *
+            static_cast<long double>(x) +
+        static_cast<long double>(p[2]);
+    ut::expect(std::isfinite(prepared_bound));
+    ut::expect(std::abs(static_cast<long double>(got) - oracle) <=
+               prepared_bound);
+    ut::expect(polygnition::test::one_way_prepare_count == 1);
+  };
 }

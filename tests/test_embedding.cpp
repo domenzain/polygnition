@@ -1,6 +1,6 @@
 #include <array>
 #include <boost/ut.hpp>
-#include <polygnition/poly.hpp>
+#include <polygnition/prepared.hpp>
 #include <type_traits>
 
 namespace poly = polygnition::polynomial;
@@ -79,6 +79,7 @@ static_assert(
     std::same_as<poly::detail::eval_result_t<decltype(p), argument<3>>,
                  state<3, 3>>);
 static_assert(poly::evaluate(p, argument<3>{2.0}).value == 17.0);
+static_assert(poly::prepare(poly::horner, p)(argument<3>{2.0}).value == 17.0);
 
 // A later unsupported step must be a failed constraint, not a compiler error.
 template <typename Algorithm, typename P, typename X>

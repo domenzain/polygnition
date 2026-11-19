@@ -2,6 +2,23 @@
 #include "polygnition/poly.hpp"
 
 namespace polygnition::polynomial {
+namespace detail {
+template <typename Evaluator, typename... Args>
+  requires requires(Evaluator evaluator, Args &&...args) {
+    evaluator(std::forward<Args>(args)...);
+  } || requires(Evaluator evaluator, Args &&...args) {
+    map_batch(evaluator, std::forward<Args>(args)...);
+  }
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr decltype(auto)
+invoke_prepared(Evaluator evaluator, Args &&...args) {
+  if constexpr (requires { evaluator(std::forward<Args>(args)...); }) {
+    return evaluator(std::forward<Args>(args)...);
+  } else {
+    return map_batch(evaluator, std::forward<Args>(args)...);
+  }
+}
+} // namespace detail
+
 // Binding and ownership are independent of preparation.  A bound evaluator
 // retains a subject and follows the ordinary evaluate() customization path.
 template <typename Algorithm, typename Subject> struct bound_t {
@@ -22,12 +39,68 @@ template <typename Algorithm, typename Subject> struct bound_t {
 template <typename Algorithm, typename Subject>
 bound_t(Algorithm, Subject) -> bound_t<Algorithm, Subject>;
 
+// A prepared evaluator always retains the representation consumed by the
+// scheme.  Scalar and batch calls therefore share one unary evaluator and
+// never invoke scheme preparation again.
+template <typename Algorithm, typename Representation>
+struct prepared_t {
+  using algorithm_type = Algorithm;
+  using representation_type = Representation;
+  using evaluator_type =
+      detail::prepared_evaluator<Algorithm,
+                                 std::remove_reference_t<Representation>>;
+
+  [[no_unique_address]] Algorithm algorithm;
+  [[no_unique_address]] Representation representation;
+
+  template <typename... Args>
+    requires requires(evaluator_type evaluator,
+                      Args &&...args) {
+      detail::invoke_prepared(evaluator,
+                              std::forward<Args>(args)...);
+    }
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr decltype(auto)
+  operator()(Args &&...args) const {
+    return detail::invoke_prepared(evaluator_type{algorithm, representation},
+                                   std::forward<Args>(args)...);
+  }
+};
+
+template <typename Algorithm, typename Representation>
+prepared_t(Algorithm, Representation) -> prepared_t<Algorithm, Representation>;
+
+namespace detail {
+template <typename Algorithm, typename P>
+  requires(!algorithm_selector<Algorithm>) &&
+          ((has_evaluation_scheme<Algorithm> &&
+            requires(Algorithm algorithm, P &&p) {
+              scheme_prepare(algorithm, std::forward<P>(p));
+            }) ||
+           (!has_evaluation_scheme<Algorithm> &&
+            executable_algorithm<Algorithm>))
+[[nodiscard]] constexpr auto make_prepared(Algorithm algorithm, P &&p) {
+  if constexpr (has_evaluation_scheme<Algorithm>) {
+    return prepared_t{algorithm, scheme_prepare(algorithm, std::forward<P>(p))};
+  } else {
+    return prepared_t{algorithm, std::forward<P>(p)};
+  }
+}
+} // namespace detail
+
 template <typename Algorithm, typename P>
   requires detail::algorithm_selector<Algorithm> ||
            detail::executable_algorithm<Algorithm>
 [[nodiscard]] constexpr auto bind(Algorithm algorithm, P &&p) {
   using subject_t = std::remove_cvref_t<P>;
   return bound_t<Algorithm, subject_t>{algorithm, std::forward<P>(p)};
+}
+
+template <typename Algorithm, typename P>
+  requires requires(Algorithm algorithm, P &&p) {
+    detail::make_prepared(algorithm, std::forward<P>(p));
+  }
+[[nodiscard]] constexpr auto prepare(Algorithm algorithm, P &&p) {
+  return detail::make_prepared(algorithm, std::forward<P>(p));
 }
 
 template <typename Algorithm, typename P>
@@ -39,4 +112,25 @@ template <typename Algorithm, typename P>
   return bound_t<Algorithm, subject_t>{algorithm, p};
 }
 
+template <target::profile Profile, typename Algorithm, typename Representation,
+          typename X>
+  requires requires(Algorithm algorithm, Representation const &representation,
+                    X const &xmax) {
+    detail::scheme_error_bound(algorithm, representation, xmax);
+  } || requires(Algorithm algorithm, Representation const &representation,
+                X const &xmax) { error_bound(algorithm, representation, xmax); }
+[[nodiscard]] constexpr auto
+tag_invoke(error_bound_t, algorithm::tuned_t<Profile>,
+           prepared_t<Algorithm, Representation> const &prepared,
+           X const &xmax) {
+  if constexpr (requires {
+                  detail::scheme_error_bound(
+                      prepared.algorithm, prepared.representation, xmax);
+                }) {
+    return detail::scheme_error_bound(prepared.algorithm,
+                                      prepared.representation, xmax);
+  } else {
+    return error_bound(prepared.algorithm, prepared.representation, xmax);
+  }
+}
 } // namespace polygnition::polynomial

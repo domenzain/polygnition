@@ -1,7 +1,7 @@
 #include <array>
 #include <boost/ut.hpp>
 #include <complex>
-#include <polygnition/poly.hpp>
+#include <polygnition/prepared.hpp>
 #include <span>
 #include <stdexcept>
 
@@ -35,7 +35,8 @@ void check_contiguous(Algorithm algorithm) {
     ut::expect(storage == original); // Validation precedes the first store.
   }
 
-  (void)poly::evaluate(algorithm, p, poly::batch_input(storage), poly::batch_output(storage));
+  auto const prepared = poly::prepare(algorithm, p);
+  (void)prepared(poly::batch_input(storage), poly::batch_output(storage));
   for (std::size_t i = 0; i < storage.size(); ++i)
     ut::expect(std::abs(storage[i] -
                         poly::evaluate(algorithm, p, original[i])) < 1e-14);
