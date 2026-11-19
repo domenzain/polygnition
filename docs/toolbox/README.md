@@ -87,6 +87,26 @@ always has smaller error. Values below the long-double reference floor are
 plotted at that floor. The quotient probe forms its numerator power by repeated
 multiplication, so changing the power implementation can change its curve.
 
+## Grading controls which coefficients exist
+
+![Full polynomial versus Taylor composition costs](figures/grading.svg)
+
+Both paths evaluate the same outer polynomial with the same Horner/FMA fold.
+With a polynomial argument of degree `M`, full composition retains degree `N*M`.
+With a `taylor_series` argument of order `M`, the algebra discards terms beyond
+that order at each step. The retained coefficients are checked against the full
+composition.
+
+At `N=32, M=2`, the dense kernels perform **3,072 versus 192 scalar products**.
+That factor of 16 is an arithmetic-count comparison, not a speedup measurement.
+The probe uses a counting scalar and a monomial argument to keep integer
+coefficients bounded; the runtime dense kernels still visit its zero coefficients.
+At very small outer degrees the fixed-width Taylor fold can cost more than full
+composition. Grading pays when it avoids enough unwanted terms.
+
+This is why Taylor truncation belongs in the algebra and its FMA operation.
+It should not require a second hand-written version of every evaluator.
+
 ## Reproduce the figures
 
 Run `uv run --with matplotlib python benchmark/plot_toolbox.py` to redraw the checked-in measurements.

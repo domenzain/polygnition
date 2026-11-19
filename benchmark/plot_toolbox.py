@@ -156,6 +156,35 @@ def throughput(data, output):
     save(fig, output, "throughput")
 
 
+def grading(data, output):
+    values = rows(data / "grading.csv")
+    fig, axes = plt.subplots(1, 2, figsize=(12.5, 6.8))
+    fig.subplots_adjust(left=0.08, right=0.96, top=0.73, bottom=0.20, wspace=0.30)
+    for order, color in [(1, BLUE), (2, ORANGE), (4, PURPLE)]:
+        for algebra, style in [("polynomial", "-"), ("taylor", "--")]:
+            subset = sorted((r for r in values if int(r["argument_order"]) == order and r["algebra"] == algebra),
+                            key=lambda r: int(r["outer_degree"]))
+            degrees = [int(r["outer_degree"]) for r in subset]
+            for ax, key in zip(axes, ["result_degree", "products"]):
+                ax.plot(degrees, [number(r, key) for r in subset], color=color, linestyle=style,
+                        marker="o" if algebra == "polynomial" else "s", markersize=4)
+    for ax in axes:
+        ax.set(xscale="log", yscale="log", xlabel="Outer polynomial degree N")
+        ax.set_xticks(degrees, degrees)
+        ax.grid(True, which="major")
+    axes[0].set(title="What the result type retains", ylabel="Result degree / retained Taylor order")
+    axes[1].set(title="What the shared fold computes", ylabel="Counted scalar products")
+    handles = [Line2D([], [], color=c, label=f"Argument order {m}") for m, c in [(1, BLUE), (2, ORANGE), (4, PURPLE)]]
+    handles += [Line2D([], [], color=INK, label="Full polynomial", linestyle="-"),
+                Line2D([], [], color=INK, label="Taylor truncation", linestyle="--")]
+    legend(fig, handles, columns=5, y=0.835)
+    title(fig, "The same FMA fold answers two different questions",
+          "Full composition retains degree N × M. Taylor composition retains only terms through order M.",
+          "Exact counts from a custom scalar, including zero coefficients—not CPU instruction counts. The retained coefficients agree.\n"
+          "At N=32 and M=2: 3,072 products for the full degree-64 result; 192 for its order-2 Taylor prefix.")
+    save(fig, output, "grading")
+
+
 def conditioning(data, output):
     values = rows(data / "accuracy" / "repeated_root.csv")
     algorithms = ["horner", "estrin", "dorn2", "compensated", "centered_horner"]
@@ -237,7 +266,7 @@ def representations(data, output):
     save(fig, output, "representations")
 
 
-FIGURES = {f.__name__: f for f in [performance, throughput, conditioning, representations]}
+FIGURES = {f.__name__: f for f in [performance, throughput, grading, conditioning, representations]}
 
 
 def main():
