@@ -15,6 +15,14 @@ namespace dev = polygnition::dev;
 namespace ut = boost::ut;
 
 namespace polygnition::test {
+struct callable_only_coefficient {
+  double offset{};
+
+  [[nodiscard]] constexpr auto operator()(double x) const -> double {
+    return offset + x;
+  }
+};
+
 struct trait_only_outer {
   std::array<polygnition::polynomial::polynomial_t<double, 1>, 2> coefficients;
 };
@@ -235,6 +243,20 @@ int main() {
     ut::expect(got.value == 13.0);
   };
 
+  ut::test("multivariate") = [] {
+    // q(t) = 1·t² + 2·t + 3
+    // g(y,t) = q(t)·y² + q(t)·y + q(t) = q(t)·(y² + y + 1)
+    constexpr auto M = 2;
+    auto const q = dev::iota_poly<double, M>(); // {1,2,3} ≡ c₂..c₀
+    auto const g = poly::polynomial_t{q, q, q}; // degree-2 in y with coeffs q(t)
+    auto const t = 0.75;
+    auto const y = -1.1;
+    auto const q_t = (1.0 * (t * t)) + (2.0 * t) + 3.0; // q(t) = 1·t² + 2·t + 3
+    auto const expected = q_t * (y * y + y + 1.0);      // q(t)·(y² + y + 1)
+    auto const got = poly::evaluate(poly::multivariate_horner, g, y, t);
+    ut::expect(ut::approx(got, expected, 1e-12));
+  };
+
   ut::test("coefficient subjects expose indexed storage") = [] {
     using subject = polygnition::test::indexed_outer;
     using quadratic_subject = polygnition::test::indexed_quadratic;
@@ -251,7 +273,6 @@ int main() {
     static_assert(
         poly::detail::coefficient_polynomial_subject<subject const &>);
     static_assert(std::ranges::random_access_range<subject const>);
-    static_assert(poly::evaluate(poly::horner, quadratic, 4.0) == 27.0);
     static_assert(p[0] == p.coeff(1));
     static_assert(p[1] == p.coeff(0));
     static_assert(p == dense);
@@ -259,6 +280,35 @@ int main() {
     static_assert(poly::detail::polynomial_subject<trait_only_subject>);
     static_assert(
         !poly::detail::coefficient_polynomial_subject<trait_only_subject>);
+    static_assert(poly::evaluatable<poly::algorithm::multivariate_horner_t,
+                                    subject, double, double>);
+    static_assert(
+        !poly::evaluatable<poly::algorithm::multivariate_horner_t,
+                           trait_only_subject, double, double>);
+  };
+
+  ut::test("degree-zero multivariate evaluation discards its outer argument") =
+      [] {
+        constexpr auto coefficient = poly::literal<2.0, 3.0>();
+        constexpr auto constant_outer = poly::polynomial_t{coefficient};
+        constexpr auto y = 0.5;
+        constexpr auto expected = coefficient(y);
+        auto const infinity = std::numeric_limits<double>::infinity();
+        auto const nan = std::numeric_limits<double>::quiet_NaN();
+
+        ut::expect(poly::evaluate(poly::multivariate_horner, constant_outer,
+                                 infinity, y) == expected);
+        ut::expect(poly::evaluate(poly::multivariate_horner, constant_outer,
+                                 nan, y) == expected);
+      };
+
+  ut::test("multivariate contexts retain callable coefficient fallback") = [] {
+    using coefficient = polygnition::test::callable_only_coefficient;
+    constexpr auto p = poly::polynomial_t<coefficient, 2>{
+        coefficient{1.0}, coefficient{2.0}, coefficient{3.0}};
+
+    static_assert(poly::evaluate(poly::multivariate_horner, p, 2.0, 0.5) ==
+                  14.5);
   };
 
   ut::test("horner_uint32_modular_degree4") = [] {

@@ -19,6 +19,12 @@ static_assert(coefficient_assignable<poly::polynomial_t<double, 2>>);
 static_assert(!coefficient_assignable<decltype(poly::literal<1.0, 2.0>())>);
 static_assert(std::is_empty_v<decltype(poly::literal<1.0, 2.0, 3.0>())>);
 static_assert(sizeof(decltype(poly::literal<1.0, 2.0, 3.0>())) == 1);
+// Reusing one empty interface base would add padding at each nested level.
+using dense_linear = poly::polynomial_t<double, 1>;
+using dense_bilinear = poly::polynomial_t<dense_linear, 1>;
+using dense_trilinear = poly::polynomial_t<dense_bilinear, 1>;
+static_assert(sizeof(dense_bilinear) == 4 * sizeof(double));
+static_assert(sizeof(dense_trilinear) == 8 * sizeof(double));
 static_assert(poly::literal<1.0, 2.0, 3.0>()[1] == 2.0);
 static_assert(poly::literal<1.0, 2.0, 3.0>().coeff<2>() == 1.0);
 static_assert(poly::literal<1.0, 2.0, 3.0>().coeff<0>() == 3.0);
@@ -29,8 +35,19 @@ static_assert(poly::literal<0.0>().degree == 0);
 static_assert(poly::degree(poly::literal<1.0, 2.0, 3.0>()) == 2);
 
 using scalar_quadratic_t = poly::polynomial_t<double, 2>;
+using inner_quadratic_t = poly::polynomial_t<double, 2>;
+using multivariate_quadratic_t = poly::polynomial_t<inner_quadratic_t, 2>;
 using static_quadratic_t = decltype(poly::literal<1.0, 2.0, 3.0>());
 struct unsupported_argument {};
+
+struct incompatible_callable {
+  [[nodiscard]] constexpr auto operator()(double) const -> unsupported_argument {
+    return {};
+  }
+};
+
+using incompatible_multivariate_t =
+    poly::polynomial_t<incompatible_callable, 2>;
 
 template <typename P, typename... Vars>
 concept can_call_polynomial = requires(P const &p, Vars... vars) {
@@ -50,6 +67,12 @@ static_assert(!can_call_explicit<poly::algorithm::horner_t, scalar_quadratic_t,
                                  unsupported_argument>);
 static_assert(!can_call_explicit<poly::algorithm::horner_t, scalar_quadratic_t,
                                  double, double>);
+static_assert(!can_call_explicit<poly::algorithm::multivariate_horner_t,
+                                 scalar_quadratic_t, double, double>);
+static_assert(!can_call_explicit<poly::algorithm::multivariate_horner_t,
+                                 incompatible_multivariate_t, double, double>);
+static_assert(can_call_explicit<poly::algorithm::multivariate_horner_t,
+                                multivariate_quadratic_t, double, double>);
 struct sentinel_algorithm {};
 
 constexpr auto tag_invoke(poly::evaluate_t, sentinel_algorithm,
@@ -101,6 +124,16 @@ int main() {
     ut::expect(f(0.5) == 1.75);
     static_assert(poly::polynomial_t{7}(std::numeric_limits<double>::quiet_NaN())
                   == 7.0);
+  };
+
+  ut::test("multivariate_evaluation") = [] {
+    auto const f = poly::polynomial_t{2., 0, 0};
+    using f_t = decltype(f);
+    auto const g = poly::polynomial_t{f, f_t{}};
+    auto const x = 2.;
+    auto const y = 3.;
+    auto const v = g(y, x);
+    ut::expect(v == y * 2. * (x * x));
   };
 
   ut::test("default_construction") = [] {

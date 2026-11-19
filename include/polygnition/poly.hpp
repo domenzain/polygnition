@@ -13,9 +13,11 @@
 namespace polygnition::polynomial {
 namespace algorithm {
 struct horner_t {};
+struct multivariate_horner_t {};
 } // namespace algorithm
 
 inline constexpr algorithm::horner_t horner{};
+inline constexpr algorithm::multivariate_horner_t multivariate_horner{};
 
 template <typename T> struct polynomial_subject_traits;
 template <typename T>
@@ -51,6 +53,14 @@ using common_with_all_t = std::common_type_t<std::remove_cvref_t<T>...>;
 } // namespace detail
 
 struct evaluate_t {
+  template <typename P, typename X, typename Y, typename... Rest>
+    requires requires(evaluate_t const &self, P const &p, X const &x, Y const &y, Rest const &...rest) {
+      polygnition::tag_invoke(self, multivariate_horner, p, x, y, rest...);
+    }
+  [[nodiscard]] constexpr auto operator()(P const &p, X const &x, Y const &y, Rest const &...rest) const {
+    return polygnition::tag_invoke(*this, multivariate_horner, p, x, y, rest...);
+  }
+
   template <typename P, typename... Vars>
     requires requires(evaluate_t const &self, P const &p, Vars &&...vars) {
       polygnition::tag_invoke(self, horner, p,
@@ -466,6 +476,62 @@ struct subject_eval_result {};
 
 template <typename P, typename Var>
 using eval_result_t = typename subject_eval_result<P, Var>::type;
+template <typename Selector, typename Coeff, typename... Remaining>
+  requires requires(Selector const &selector, Coeff const &coeff,
+                   Remaining const &...remaining) {
+            evaluate(selector, coeff, remaining...);
+          }
+[[nodiscard]] constexpr decltype(auto) evaluate_multivariate_coefficient(
+    Selector const &selector, Coeff const &coeff,
+    Remaining const &...remaining) {
+  return evaluate(selector, coeff, remaining...);
+}
+
+template <typename Selector, typename Coeff, typename... Remaining>
+  requires(!requires(Selector const &selector, Coeff const &coeff,
+                     Remaining const &...remaining) {
+            evaluate(selector, coeff, remaining...);
+          }) && requires(Coeff const &coeff,
+                         Remaining const &...remaining) {
+            coeff(remaining...);
+          }
+[[nodiscard]] constexpr decltype(auto) evaluate_multivariate_coefficient(
+    Selector const &, Coeff const &coeff, Remaining const &...remaining) {
+  return coeff(remaining...);
+}
+
+template <typename Selector, typename Coeff, typename... Remaining>
+using selected_multivariate_inner_result_t = decltype(
+    evaluate_multivariate_coefficient(std::declval<Selector const &>(),
+                                      std::declval<Coeff const &>(),
+                                      std::declval<Remaining const &>()...));
+
+template <typename Selector, typename P, typename... Remaining>
+using multivariate_coefficients_t =
+    polynomial_t<selected_multivariate_inner_result_t<
+                     Selector, polynomial_coefficient_t<P>, Remaining...>,
+                 polynomial_subject_traits_t<P>::degree>;
+
+template <typename Selector, typename P, typename Var, typename... Remaining>
+using selected_multivariate_polynomial_result_t =
+    eval_result_t<multivariate_coefficients_t<Selector, P, Remaining...>, Var>;
+
+template <typename Selector, typename P, typename Var, typename... Remaining>
+concept supports_selected_multivariate_evaluation =
+    coefficient_polynomial_subject<P> && (sizeof...(Remaining) > 0) &&
+    requires {
+      typename selected_multivariate_polynomial_result_t<Selector, P, Var,
+                                                         Remaining...>;
+    } &&
+    requires(multivariate_coefficients_t<Selector, P, Remaining...> const
+                 &coefficients,
+             Var const &x) { evaluate(horner, coefficients, x); };
+
+using configured_coefficient_selector = algorithm::horner_t;
+template <typename P, typename Var, typename... Remaining>
+concept supports_multivariate_evaluation =
+    supports_selected_multivariate_evaluation<
+        configured_coefficient_selector, P, Var, Remaining...>;
 template <typename P, typename Var>
 concept horner_evaluable_at = coefficient_polynomial_subject<P> &&
                               requires { typename eval_result_t<P, Var>; };
@@ -700,6 +766,28 @@ coefficient_horner_fold(P const &p, Seed seed, Step step) {
           polynomial_subject_traits_t<P>::degree)>{});
 }
 
+template <typename Selector, typename P, typename Var, typename... Remaining>
+  requires supports_selected_multivariate_evaluation<Selector, P, Var,
+                                                     Remaining...>
+[[nodiscard]] constexpr auto
+evaluate_multivariate(Selector const &, P const &p, Var const &x,
+                      Remaining const &...remaining) {
+  // TAOCP vol. 2, §4.6.4, ex. 3 (p. 515) nests univariate evaluation.
+  constexpr auto kernel = []<typename Source, typename X, typename... Inner>(
+                              Source const &source, X const &outer,
+                              Inner const &...inner) {
+    auto const coefficients =
+        [&]<std::size_t... I>(std::index_sequence<I...>) {
+          return multivariate_coefficients_t<Selector, Source, Inner...>{
+              evaluate_multivariate_coefficient(Selector{}, source[I],
+                                                inner...)...};
+        }(std::make_index_sequence<static_cast<std::size_t>(
+              polynomial_subject_traits_t<Source>::degree + 1)>{});
+    return evaluate(horner, coefficients, outer);
+  };
+  return constexpr_lifted<kernel>(p, x, remaining...);
+}
+
 // Horner substitution at shift + ε gives the shift of TAOCP vol. 2,
 // §4.6.4, eq. (7) (p. 489), as in ex. 2 (p. 515), truncated to OutputOrder.
 template <typename R, int OutputOrder, typename P, typename X>
@@ -928,6 +1016,15 @@ template <typename P, typename X>
     return detail::horner_indexed<Subject, Var, seed>(subject, variable, std::make_index_sequence<degree>{});
   };
   return detail::constexpr_lifted<kernel>(p, x);
+}
+template <typename P, typename Var, typename... Remaining>
+  requires detail::supports_multivariate_evaluation<
+      P, std::remove_cvref_t<Var>, std::remove_cvref_t<Remaining>...>
+[[nodiscard]] constexpr auto
+tag_invoke(evaluate_t, algorithm::multivariate_horner_t, P const &p, Var &&x,
+           Remaining &&...remaining) {
+  return detail::evaluate_multivariate(horner, p, x,
+                                       remaining...);
 }
 
 // NOTE: polynomial_t{cₙ, …, c₀}; deduction guide

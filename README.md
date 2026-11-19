@@ -114,6 +114,7 @@ struct response_t {
 | Strategy | Use it for |
 | --- | --- |
 | `poly::horner` | Small degrees, integral rings, custom rings, and the boring reliable baseline. |
+| `poly::multivariate_horner` | Polynomials whose coefficients are themselves callable polynomials. |
 
 ## Algebra helpers
 

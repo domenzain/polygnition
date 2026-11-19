@@ -72,9 +72,15 @@ constexpr auto y =
 constexpr auto energy = x * x + x * y + poly::constant<2> * y * y;
 static_assert(decltype(energy)::degree == 2);
 static_assert(decltype(energy)::value_type::degree == 2);
+static_assert(energy(2, 3) == 28);
 static_assert(energy(2)(3) == 28);
+static_assert(t3(energy)(2, 3) == t3(28));
 
+static_assert(poly::same_polynomial(energy(t2, t3),
+                                    t2 *t2 + t2 * t3 +
+                                        poly::constant<2> * t3 * t3));
 static_assert(polygnition::fma(x, y, energy) == x * y + energy);
+static_assert(poly::differentiate(energy)(2, 3) == 7);
 
 // Expanding around a symbolic point produces polynomial-valued derivatives.
 constexpr auto expansion = poly::series_expansion<2>(t3, t2);
