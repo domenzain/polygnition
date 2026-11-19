@@ -53,6 +53,15 @@ polygnition_add_test(test_header_split
 )
 
 find_package(Python3 COMPONENTS Interpreter)
+if (Python3_Interpreter_FOUND)
+  add_test(
+    NAME test_batch_tuning_fit
+    COMMAND ${CMAKE_COMMAND} -E env PYTHONDONTWRITEBYTECODE=1
+            ${Python3_EXECUTABLE}
+            ${CMAKE_CURRENT_SOURCE_DIR}/check_batch_tuning_fit.py
+            --script ${PROJECT_SOURCE_DIR}/benchmark/fit_batch_tuning.py
+  )
+endif()
 
 if (Python3_Interpreter_FOUND AND
     CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang" AND

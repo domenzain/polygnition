@@ -284,7 +284,9 @@ static quartics and real coefficients at complex points before measured profile
 rows choose among performance candidates. Explicit algorithm calls are open via
 `tag_invoke`; `automatic`/`tuned` intentionally choose only built-in measured
 strategies. `include/polygnition/detail/profile_tuning.inc` is the sole
-checked-in tuning data.
+checked-in tuning data. `benchmark/fit_batch_tuning.py` validates probe runs and
+prints patch-ready throughput rows for one profile width without rewriting the
+other measured decisions.
 
 Automatic dispatch is inspectable without reaching into implementation detail:
 `poly::selected_algorithm_t<P, X>` names the default point-evaluation strategy
@@ -585,6 +587,44 @@ cmake --build build-bench --target algorithm_selection_probe batch_throughput_pr
 ./build-bench/benchmark/algorithm_selection_probe
 ./build-bench/benchmark/batch_throughput_probe
 ```
+
+`batch_throughput_probe` prints CSV rows with `profile`, `element_bits`,
+`lanes`, `unroll`, and `native_lane_count` columns. To refresh measured
+throughput rows for a profile, compile the full sweep with the matching
+`POLYGNITION_TARGET_PROFILE`, record each run in a separate file, and fit one
+element width:
+
+```sh
+cmake -S . -B build-bench -G Ninja -DBENCHMARK=ON \
+  -DPOLYGNITION_FULL_BATCH_THROUGHPUT_SWEEP=ON \
+  -DPOLYGNITION_TARGET_PROFILE=3 \
+  -DCMAKE_BUILD_TYPE=Release
+cmake --build build-bench --target batch_throughput_probe
+for run in $(seq 1 21); do
+  ./build-bench/benchmark/batch_throughput_probe > "batch-${run}.csv"
+done
+python3 benchmark/fit_batch_tuning.py \
+  --profile x86_amd_zen3 --element-bits 64 batch-*.csv
+```
+
+The fitter reads only the explicit sweep modes
+(`batch_explicit_horner` and `batch_dorn*`). Scalar, automatic, and complex
+batch rows remain diagnostic. Every input file must independently cover each
+strategy at degrees 4, 12, 20, 32, 48, and 80 for lane counts in `{1, 2, 4, 8}`
+up to `native_lane_count`. Lane one has only the canonical unroll-one plan,
+making the scalar degeneration law explicit. A malformed, duplicate, or
+incomplete run fails immediately rather than silently preserving unrelated
+canonical data.
+
+Checked-in tuning should use an odd number of at least 7 complete runs per
+profile and element width; 21 runs are preferred. Each candidate is normalized
+within its run and degree by that run's scalar Horner measurement, then relative
+scores are reduced by median. The fitter admits plans no more than 1% slower than
+the fastest median and prefers Horner, lower Dorn stride, lower lane count, then
+lower unroll. It extends a degree segment while those eligibility sets still
+share a plan, which emits the fewest contiguous rows compatible with the 1%
+budget. The degree-four eligibility set admits only Horner, so the same rule
+forces Horner below its midpoint with degree 12.
 
 Google Benchmark based suites are built only when `benchmark::benchmark` is
 available or `POLYGNITION_FETCH_GOOGLE_BENCHMARK=ON` is supplied.
