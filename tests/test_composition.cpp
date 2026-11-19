@@ -76,6 +76,7 @@ static_assert(energy(2, 3) == 28);
 static_assert(energy(2)(3) == 28);
 static_assert(t3(energy)(2, 3) == t3(28));
 
+static_assert(poly::evaluate(poly::dorn<2>, energy, 2)(3) == 28);
 static_assert(poly::same_polynomial(energy(t2, t3),
                                     t2 *t2 + t2 * t3 +
                                         poly::constant<2> * t3 * t3));
@@ -95,6 +96,7 @@ constexpr auto symbolic_jet = t3(symbolic_seed);
 static_assert(symbolic_jet.coeff(0) == t3);
 static_assert(poly::same_polynomial(symbolic_jet.derivative<1>(),
                                     poly::differentiate(t3)));
+static_assert(poly::evaluate(poly::dorn<2>, t3, symbolic_seed) == symbolic_jet);
 static_assert(poly::same_polynomial(energy(symbolic_seed).coeff(0),
                                     energy(line{1, 0})));
 

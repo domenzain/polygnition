@@ -114,6 +114,7 @@ struct response_t {
 | Strategy | Use it for |
 | --- | --- |
 | `poly::horner` | Small degrees, integral rings, custom rings, and the boring reliable baseline. |
+| `poly::dorn<K>` | Medium and high-degree floating-point polynomials where extra independent multiply chains expose instruction-level parallelism. |
 | `poly::multivariate_horner` | Polynomials whose coefficients are themselves callable polynomials. |
 
 ## Algebra helpers

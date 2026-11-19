@@ -56,6 +56,14 @@ def reject(pattern: str, text: str, message: str):
         raise AssertionError(message)
 
 
+def count(pattern: str, text: str) -> int:
+    return len(re.findall(pattern, text, re.IGNORECASE))
+
+
+def count_fma(text: str) -> int:
+    return count(r"\bvfmadd\w*(?:sd|pd)\b", text)
+
+
 def instruction_mnemonics(text: str) -> list[str]:
     mnemonics = []
     for line in text.splitlines():
@@ -115,12 +123,19 @@ def check(args, build_dir: Path):
     automatic_degree12 = function_body(assembly, "polygnition_codegen_automatic_degree12")
     static_bridge_degree20 = function_body(
         assembly, "polygnition_codegen_static_bridge_degree20")
+    dorn2_degree20 = function_body(assembly, "polygnition_codegen_dorn2_degree20")
+    dorn6_degree48 = function_body(assembly, "polygnition_codegen_dorn6_degree48")
 
     reject(r"\b(call|j[a-z]+)\b", automatic_degree12,
            "automatic low-degree Horner evaluation should be straight-line code")
     reject(r"\bsub\s+rsp\b|\brep\s+movs\w*\b|\bmemcpy\b|\bv?mov\w*\s+(?:xmmword|ymmword|qword|dword)?\s*ptr\s*\[(?:rsp|rbp)",
            static_bridge_degree20,
            "passing a static literal by value should not materialize coefficient storage")
+    for body, name in [(dorn2_degree20, "dorn<2>"), (dorn6_degree48, "dorn<6>")]:
+        if count_fma(body) < 8:
+            raise AssertionError(f"explicit {name} evaluation did not lower to FMA chains")
+        reject(r"\b(call|j[a-z]+)\b", body,
+               f"explicit {name} evaluation should be straight-line code")
 
 
 def main():

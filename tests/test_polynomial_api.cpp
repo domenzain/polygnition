@@ -40,6 +40,19 @@ using multivariate_quadratic_t = poly::polynomial_t<inner_quadratic_t, 2>;
 using static_quadratic_t = decltype(poly::literal<1.0, 2.0, 3.0>());
 struct unsupported_argument {};
 
+struct multiply_only_argument {};
+struct multiply_only_product {};
+struct multiply_only_coefficient {};
+
+[[nodiscard]] constexpr auto operator*(multiply_only_coefficient,
+                                       multiply_only_argument)
+    -> multiply_only_product {
+  return {};
+}
+
+using multiply_only_polynomial_t =
+    poly::polynomial_t<multiply_only_coefficient, 2>;
+
 struct incompatible_callable {
   [[nodiscard]] constexpr auto operator()(double) const -> unsupported_argument {
     return {};
@@ -67,6 +80,11 @@ static_assert(!can_call_explicit<poly::algorithm::horner_t, scalar_quadratic_t,
                                  unsupported_argument>);
 static_assert(!can_call_explicit<poly::algorithm::horner_t, scalar_quadratic_t,
                                  double, double>);
+static_assert(!can_call_explicit<poly::algorithm::dorn_t<2>,
+                                 scalar_quadratic_t, unsupported_argument>);
+static_assert(!can_call_explicit<poly::algorithm::dorn_t<2>,
+                                 multiply_only_polynomial_t,
+                                 multiply_only_argument>);
 static_assert(!can_call_explicit<poly::algorithm::multivariate_horner_t,
                                  scalar_quadratic_t, double, double>);
 static_assert(!can_call_explicit<poly::algorithm::multivariate_horner_t,

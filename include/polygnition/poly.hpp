@@ -14,10 +14,15 @@ namespace polygnition::polynomial {
 namespace algorithm {
 struct horner_t {};
 struct multivariate_horner_t {};
+template <int K> struct dorn_t {
+  static_assert(K > 1, "Dorn decomposition needs at least two residue classes");
+  static constexpr int stride = K;
+};
 } // namespace algorithm
 
 inline constexpr algorithm::horner_t horner{};
 inline constexpr algorithm::multivariate_horner_t multivariate_horner{};
+template <int K> inline constexpr algorithm::dorn_t<K> dorn{};
 
 template <typename T> struct polynomial_subject_traits;
 template <typename T>
@@ -27,6 +32,7 @@ template <typename Return> struct coefficient_lift_traits { static constexpr boo
 namespace detail {
 template <typename Coeff, typename Var, typename = void>
 struct coefficient_embedding_impl;
+template <typename Algorithm> struct evaluation_scheme_impl {};
 } // namespace detail
 
 // Choose the constant used to start evaluation in the argument's algebra.
@@ -35,6 +41,8 @@ template <typename Coeff, typename Var>
 struct coefficient_embedding_traits
     : detail::coefficient_embedding_impl<Coeff, Var> {};
 
+template <typename Algorithm>
+struct evaluation_scheme : detail::evaluation_scheme_impl<std::remove_cvref_t<Algorithm>> {};
 namespace detail {
 [[nodiscard]] constexpr auto coefficient_storage_index(
     int polynomial_degree, int coefficient_degree) noexcept -> std::size_t {
@@ -368,6 +376,8 @@ template <polynomial_t P>
 [[nodiscard]] consteval auto representable_degree(int degree) -> int {
   return degree < 0 ? 0 : degree;
 }
+template <typename T> concept executable_algorithm = true;
+
 template <typename T> struct value_shape {
   using scalar_type = std::remove_cvref_t<T>;
 };
@@ -897,6 +907,80 @@ struct subject_eval_result<P, Var, void>
               std::make_index_sequence<
                   polynomial_subject_traits_t<P>::degree>{}))> {};
 
+template <typename Return>
+concept polynomial_recurrence_accumulator =
+    std::default_initializable<Return> &&
+    requires(Return accum, Return const &raw, Return const &addend) {
+      fma_step<Return>(accum, raw, addend);
+    } && requires(Return lhs, Return rhs) {
+      { lhs * rhs } -> std::convertible_to<Return>;
+      { lhs + rhs } -> std::convertible_to<Return>;
+    };
+
+template <typename Return, typename P, typename Var>
+concept dorn_evaluable_as =
+    horner_evaluable_as<Return, P, Var> &&
+    (coefficient_polynomial_subject<Return> ||
+     (coefficient_liftable_to<Return, int> &&
+      coefficient_liftable_to<Return, std::remove_cvref_t<Var>> &&
+      polynomial_recurrence_accumulator<Return>));
+
+// Binary powering by squaring and multiplying, TAOCP vol. 2, §4.6.3 (p. 461).
+template <int Exponent, typename Var>
+  requires(Exponent > 0)
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+variable_power(Var const &x) {
+  if constexpr (Exponent == 1) {
+    return x;
+  } else if constexpr (Exponent % 2 == 0) {
+    auto const half = variable_power<Exponent / 2>(x);
+    return half * half;
+  } else {
+    return variable_power<Exponent - 1>(x) * x;
+  }
+}
+
+template <int J, int I, int K, typename Seed, typename P, typename Y,
+          typename Accum>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+dorn_fold(P const &p, Y const &y, Accum const &accum) {
+  if constexpr (J < I) {
+    return accum;
+  } else {
+    return dorn_fold<J - K, I, K, Seed>(
+        p, y,
+        polygnition::fma(accum, y,
+                         lift_coefficient<Seed>(coefficient_by_degree<J>(p))));
+  }
+}
+
+template <int I, int K, typename Return, typename P, typename Var, typename Y>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+dorn_partial(P const &p, Var const &x, Y const &y) {
+  constexpr int degree = polynomial_subject_traits_t<P>::degree;
+  constexpr int j_max = degree - ((degree - I) % K);
+  auto const partial = dorn_fold<j_max - K, I, K, Return>(
+      p, y, lift_coefficient<Return>(coefficient_by_degree<j_max>(p)));
+  if constexpr (I == 0) {
+    return partial;
+  } else {
+    return variable_power<I>(x) * partial;
+  }
+}
+
+template <int I, int K, typename Return, typename P, typename Var, typename Y>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+dorn_sum(P const &p, Var const &x, Y const &y) {
+  if constexpr (I == K || I > polynomial_subject_traits_t<P>::degree) {
+    // The empty sum has degree zero. Its addition also keeps the last product
+    // independent of the other residue chains under floating-point contraction.
+    return constant_shape_t<Return>{};
+  } else {
+    return dorn_partial<I, K, Return>(p, x, y) +
+           dorn_sum<I + 1, K, Return>(p, x, y);
+  }
+}
+
 template <int Degree, typename P>
 [[nodiscard]] constexpr auto coefficient_by_degree_or_zero(P const &p) noexcept
     -> polynomial_coefficient_t<P> {
@@ -1006,17 +1090,165 @@ template <typename P>
   return detail::effective_degree_from_coefficients(p, degree);
 }
 
-template <typename P, typename X>
-  requires detail::horner_evaluable_at<P, X>
-[[nodiscard]] constexpr auto tag_invoke(evaluate_t, algorithm::horner_t,
-                                        P const &p, X const &x) {
-  constexpr auto kernel = []<typename Subject, typename Var>(Subject const &subject, Var const &variable) {
-    using seed = detail::coefficient_embedding_t<detail::polynomial_coefficient_t<Subject>, Var>;
-    constexpr auto degree = polynomial_subject_traits_t<Subject>::degree;
-    return detail::horner_indexed<Subject, Var, seed>(subject, variable, std::make_index_sequence<degree>{});
-  };
-  return detail::constexpr_lifted<kernel>(p, x);
+// TAOCP vol. 2, §4.6.4, eq. (4) and its kth-order extension (pp. 487–488).
+// P(x) = Σᵢ xⁱ Pᵢ(xᴷ), where Pᵢ holds coefficients with degree ≡ i mod K.
+namespace detail {
+template <int K, typename Return, typename P, typename Var>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+evaluate_dorn_as(P const &p, Var const &x) {
+  constexpr auto degree = polynomial_subject_traits_t<P>::degree;
+  if constexpr (degree == 0) {
+    (void)x;
+    return lift_coefficient<Return>(coefficient_by_degree<0>(p));
+  } else {
+    auto const variable = recurrence_variable<Return>(x);
+    if constexpr (degree < K)
+      return dorn_sum<0, K, Return>(p, variable, variable);
+    else
+      return dorn_sum<0, K, Return>(p, variable, variable_power<K>(variable));
+  }
 }
+
+template <typename Algorithm>
+using evaluation_scheme = ::polygnition::polynomial::evaluation_scheme<Algorithm>;
+
+template <typename Algorithm, bool IdentityPrepare = true>
+struct evaluation_scheme_base {
+  using scheme_marker = void;
+  static constexpr bool identity_prepare = IdentityPrepare;
+
+  template <typename P>
+    requires identity_prepare &&
+             coefficient_polynomial_subject<std::remove_cvref_t<P>>
+  [[nodiscard]] static constexpr decltype(auto) prepare(Algorithm,
+                                                        P &&p) noexcept {
+    return std::forward<P>(p);
+  }
+
+  // Compute names the coefficient embedding, not the final accumulator size.
+  template <typename Rep, typename Var>
+  using compute_type =
+      coefficient_embedding_t<polynomial_coefficient_t<Rep>, Var>;
+};
+
+template <typename Algorithm>
+concept has_evaluation_scheme = requires {
+  typename evaluation_scheme<std::remove_cvref_t<Algorithm>>::scheme_marker;
+};
+
+template <typename Algorithm, typename P>
+  requires has_evaluation_scheme<Algorithm> &&
+           requires(Algorithm algorithm, P &&p) {
+             evaluation_scheme<std::remove_cvref_t<Algorithm>>::prepare(
+                 algorithm, std::forward<P>(p));
+           }
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr decltype(auto)
+scheme_prepare(Algorithm algorithm, P &&p) {
+  return evaluation_scheme<std::remove_cvref_t<Algorithm>>::prepare(
+      algorithm, std::forward<P>(p));
+}
+
+template <typename Algorithm, typename Rep, typename Var>
+using scheme_compute_t =
+    typename evaluation_scheme<std::remove_cvref_t<Algorithm>>::template
+        compute_type<std::remove_cvref_t<Rep>, std::remove_cvref_t<Var>>;
+
+enum class scheme_evaluation_path { checked };
+template <scheme_evaluation_path, typename Algorithm, typename Compute, typename Rep, typename Var>
+[[nodiscard]] consteval auto scheme_path_evaluable() -> bool {
+  return requires(Rep &&rep, Var const &var) {
+    evaluation_scheme<Algorithm>::template eval<Compute>(std::forward<Rep>(rep), var);
+  };
+}
+template <scheme_evaluation_path, typename Algorithm, typename Compute, typename Rep, typename Var>
+[[nodiscard]] constexpr decltype(auto) evaluate_scheme_path(Rep &&rep, Var const &var) {
+  return evaluation_scheme<Algorithm>::template eval<Compute>(std::forward<Rep>(rep), var);
+}
+
+template <scheme_evaluation_path Path, typename Algorithm, typename Rep,
+          typename Var>
+  requires has_evaluation_scheme<Algorithm> &&
+           requires { typename scheme_compute_t<Algorithm, Rep, Var>; } &&
+           (scheme_path_evaluable<
+                Path, Algorithm, scheme_compute_t<Algorithm, Rep, Var>, Rep,
+                Var>())
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+evaluate_prepared_via_scheme(Rep &&rep, Var const &var) {
+  if constexpr (static_polynomial_subject<std::remove_cvref_t<Rep>> &&
+                static_polynomial_subject<std::remove_cvref_t<Var>>) {
+    constexpr auto kernel = []<typename Representation, typename Argument>(
+                                Representation const &representation,
+                                Argument const &argument) {
+      using compute_t = scheme_compute_t<Algorithm, Representation, Argument>;
+      return evaluate_scheme_path<Path, Algorithm, compute_t>(representation,
+                                                               argument);
+    };
+    return constexpr_lifted<kernel>(rep, var);
+  } else {
+    using compute_t = scheme_compute_t<Algorithm, Rep, Var>;
+    return evaluate_scheme_path<Path, Algorithm, compute_t>(
+        std::forward<Rep>(rep), var);
+  }
+}
+
+template <typename Algorithm, typename Subject, typename Var>
+concept evaluation_scheme_for = has_evaluation_scheme<Algorithm> &&
+    requires(Algorithm algorithm, Subject const &subject, Var const &var) {
+      evaluate_prepared_via_scheme<scheme_evaluation_path::checked, Algorithm>(
+          scheme_prepare(algorithm, subject), var);
+    };
+
+template <scheme_evaluation_path Path, typename Algorithm, typename Subject,
+          typename Var>
+  requires has_evaluation_scheme<Algorithm> && requires {
+    evaluate_prepared_via_scheme<Path, Algorithm>(
+        scheme_prepare(std::declval<Algorithm>(),
+                       std::declval<Subject const &>()),
+        std::declval<Var const &>());
+  }
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+evaluate_via_scheme(Algorithm algorithm, Subject const &subject,
+                    Var const &var) {
+  return evaluate_prepared_via_scheme<Path, Algorithm>(
+      scheme_prepare(algorithm, subject), var);
+}
+
+template <>
+struct evaluation_scheme_impl<algorithm::horner_t>
+    : evaluation_scheme_base<algorithm::horner_t> {
+  template <typename Compute, typename P, typename Var>
+    requires horner_evaluable_as<Compute, P, Var>
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE static constexpr auto
+  eval(P const &p, Var const &x) {
+    constexpr auto degree = polynomial_subject_traits_t<P>::degree;
+    return horner_indexed<P, Var, Compute>(
+        p, x, std::make_index_sequence<static_cast<std::size_t>(degree)>{});
+  }
+};
+
+template <int K>
+struct evaluation_scheme_impl<algorithm::dorn_t<K>>
+    : evaluation_scheme_base<algorithm::dorn_t<K>> {
+  template <typename Compute, typename P, typename Var>
+    requires(K > 1) && dorn_evaluable_as<Compute, P, Var>
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE static constexpr auto
+  eval(P const &p, Var const &x) {
+    return evaluate_dorn_as<K, Compute>(p, x);
+  }
+};
+
+} // namespace detail
+
+template <typename Algorithm, typename P, typename V>
+  requires detail::executable_algorithm<Algorithm> &&
+           detail::evaluation_scheme_for<Algorithm, P,
+                                         std::remove_cvref_t<V>>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+tag_invoke(evaluate_t, Algorithm algorithm, P const &p, V &&v) {
+  return detail::evaluate_via_scheme<detail::scheme_evaluation_path::checked>(
+      algorithm, p, std::forward<V>(v));
+}
+
 template <typename P, typename Var, typename... Remaining>
   requires detail::supports_multivariate_evaluation<
       P, std::remove_cvref_t<Var>, std::remove_cvref_t<Remaining>...>

@@ -1,4 +1,5 @@
 #include "codegen_bridge.hpp"
+#include <algorithm>
 #include <cmath>
 #include <polygnition/arithmetic.hpp>
 #include <utility>
@@ -23,6 +24,12 @@ polygnition_codegen_literal_chebyshev(double x) {
                         x);
 }
 
+[[nodiscard]] auto close_relative(double a, double b, double tolerance)
+    -> bool {
+  auto const scale = std::max(1.0, std::max(std::abs(a), std::abs(b)));
+  return std::abs(a - b) <= tolerance * scale;
+}
+
 extern "C" [[gnu::noinline, gnu::used]] double
 polygnition_codegen_automatic_degree12(double x) {
   constexpr auto p = make_literal<12>();
@@ -40,6 +47,18 @@ polygnition_codegen_static_bridge_degree20(double x) {
   return polygnition_codegen_static_bridge_target(make_literal<20>(), x);
 }
 
+extern "C" [[gnu::noinline, gnu::used]] double
+polygnition_codegen_dorn2_degree20(double x) {
+  constexpr auto p = make_literal<20>();
+  return poly::evaluate(poly::dorn<2>, p, x);
+}
+
+extern "C" [[gnu::noinline, gnu::used]] double
+polygnition_codegen_dorn6_degree48(double x) {
+  constexpr auto p = make_literal<48>();
+  return poly::evaluate(poly::dorn<6>, p, x);
+}
+
 int main() {
   double const xs[6]{-1.25, -0.5, 0.0, 0.25, 0.875, 1.5};
   for (auto const x : xs) {
@@ -50,6 +69,7 @@ int main() {
     auto const horner_degree20 = polygnition_codegen_horner_degree20(x);
     auto const static_bridge_degree20 =
         polygnition_codegen_static_bridge_degree20(x);
+    auto const horner_degree48 = poly::evaluate(poly::horner, make_literal<48>(), x);
     if (std::abs(automatic_degree12 -
                  poly::evaluate(poly::horner, make_literal<12>(), x)) >
         1e-8) {
@@ -57,6 +77,14 @@ int main() {
     }
     if (std::abs(static_bridge_degree20 - horner_degree20) > 1e-7) {
       return 9;
+    }
+    if (!close_relative(polygnition_codegen_dorn2_degree20(x), horner_degree20,
+                        1e-12)) {
+      return 5;
+    }
+    if (!close_relative(polygnition_codegen_dorn6_degree48(x), horner_degree48,
+                        1e-12)) {
+      return 6;
     }
   }
   return 0;

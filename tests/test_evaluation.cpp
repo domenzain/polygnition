@@ -8,7 +8,8 @@
 #include <type_traits>
 #include <utility>
 #include <polygnition/dev/helpers.hpp>
-#include <polygnition/arithmetic.hpp>
+#include <polygnition/poly.hpp>
+#include <polygnition/taylor.hpp>
 
 namespace poly = polygnition::polynomial;
 namespace dev = polygnition::dev;
@@ -243,6 +244,74 @@ int main() {
     ut::expect(got.value == 13.0);
   };
 
+  ut::test("dorn_int") = [] {
+    constexpr auto N = 7;
+    auto const p = dev::iota_poly<int, N>();
+    auto const x = 3;
+    auto const expected = poly::evaluate(poly::horner, p, x);
+    auto const got = poly::evaluate(poly::dorn<3>, p, x);
+    ut::expect(got == expected);
+  };
+
+  ut::test("dorn_double") = [] {
+    constexpr auto N = 12;
+    auto const p = dev::iota_poly<double, N>();
+    auto const x = 0.75;
+    auto const expected = poly::evaluate(poly::horner, p, x);
+    auto const got = poly::evaluate(poly::dorn<4>, p, x);
+    ut::expect(ut::approx(got, expected, 1e-12));
+  };
+
+  ut::test("dorn_k_larger_than_degree") = [] {
+    constexpr auto N = 3;
+    auto const p = dev::iota_poly<double, N>();
+    auto const x = 1.125;
+    auto const expected = poly::evaluate(poly::horner, p, x);
+    auto const got = poly::evaluate(poly::dorn<8>, p, x);
+    constexpr auto line = poly::literal<1.0, 0.0>();
+    static_assert(poly::evaluate(poly::dorn<4>, line, 1e200) == 1e200);
+    ut::expect(ut::approx(got, expected, 1e-12));
+  };
+
+  ut::test("Dorn folds each residue class at the stride power") = [] {
+    constexpr auto p = poly::polynomial_t<factor_trace, 15>{};
+    constexpr auto x = factor_trace{1};
+    static_assert(poly::evaluate(poly::dorn<4>, p, x).factors == (1u << 4));
+  };
+
+  ut::test("dorn_uses_degree_residue_classes") = [] {
+    constexpr auto p = poly::literal<2.0, -3.0, 5.0, -7.0, 11.0, -13.0,
+                                     17.0, -19.0, 23.0, -29.0, 31.0,
+                                     -37.0, 41.0>();
+    auto const x = -0.625;
+    auto const x2 = x * x;
+    auto const x3 = x2 * x;
+    auto const y = x2 * x2;
+    auto const p0 = ((2.0 * y + 11.0) * y + 23.0) * y + 41.0;
+    auto const p1 = ((-7.0 * y - 19.0) * y - 37.0) * x;
+    auto const p2 = ((5.0 * y + 17.0) * y + 31.0) * x2;
+    auto const p3 = ((-3.0 * y - 13.0) * y - 29.0) * x3;
+    auto const got = poly::evaluate(poly::dorn<4>, p, x);
+    ut::expect(ut::approx(got, p0 + p1 + p2 + p3, 1e-12));
+    ut::expect(ut::approx(got, poly::evaluate(poly::horner, p, x), 1e-12));
+  };
+
+  ut::test("dorn_taylor_argument_matches_horner") = [] {
+    constexpr auto square = poly::literal<1., 0., 0.>();
+    constexpr auto wide = poly::dual<float>{1.f, 0x1p80f};
+    constexpr auto from_square = poly::evaluate(poly::dorn<2>, square, wide);
+    static_assert(from_square.coeff(0) == 0x1p160 && from_square.coeff(1) == 0x1p81);
+
+    auto constexpr p = poly::literal<4.0, -3.0, 2.0, -1.0>();
+    auto constexpr x = poly::dual<double>{1.0, 2.0};
+    auto constexpr got = poly::evaluate(poly::dorn<2>, p, x);
+    auto constexpr expected = poly::evaluate(poly::horner, p, x);
+
+    static_assert(got == expected);
+    static_assert(got.derivative<0>() == 23.0);
+    static_assert(got.derivative<1>() == 38.0);
+  };
+
   ut::test("multivariate") = [] {
     // q(t) = 1·t² + 2·t + 3
     // g(y,t) = q(t)·y² + q(t)·y + q(t) = q(t)·(y² + y + 1)
@@ -282,9 +351,12 @@ int main() {
         !poly::detail::coefficient_polynomial_subject<trait_only_subject>);
     static_assert(poly::evaluatable<poly::algorithm::multivariate_horner_t,
                                     subject, double, double>);
+    static_assert(poly::evaluatable<poly::algorithm::dorn_t<2>,
+                                    quadratic_subject, double>);
     static_assert(
         !poly::evaluatable<poly::algorithm::multivariate_horner_t,
                            trait_only_subject, double, double>);
+    static_assert(poly::evaluate(poly::dorn<2>, quadratic, 4.0) == 27.0);
   };
 
   ut::test("degree-zero multivariate evaluation discards its outer argument") =
