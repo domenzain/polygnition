@@ -253,6 +253,10 @@ arguments, polynomial composition, and truncated Taylor series. Newton forms
 work with `automatic`, `prepare`, and batches; their `error_bound` covers
 evaluation of the stored form, excluding interpolation and sample-data errors.
 
+`polygnition/structured.hpp` provides `residue_coefficients<K,R>(p)` to
+retain the terms with exponents congruent to R modulo K. The returned
+polynomial can be evaluated or prepared independently.
+
 `polygnition/prepared.hpp` prepares an evaluator for repeated use. It performs
 preprocessing once and can select a strategy for an intended argument shape:
 
