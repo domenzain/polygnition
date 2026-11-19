@@ -29,6 +29,11 @@ struct mod17 {
 };
 static_assert(polygnition::closed_ring<mod17>);
 
+template <std::size_t Count>
+concept valid_cycle_size = requires { poly::prepare_cyclic_points<Count>(); };
+static_assert(!valid_cycle_size<0>);
+static_assert(!valid_cycle_size<std::numeric_limits<std::size_t>::max()>);
+
 template <typename P, typename A>
 concept binomial_reducible =
     requires(P const &p, A const &a) { poly::remainder_binomial<2>(p, a); };
@@ -100,9 +105,53 @@ template <int Count> constexpr bool modular_grid() {
 }
 static_assert(modular_grid<2>() && modular_grid<4>() && modular_grid<8>());
 
+template <int Count, int Degree, typename T, bool ComplexCoefficients = false>
+bool numerical_grid() {
+  using C = std::complex<T>;
+  using Coefficient = std::conditional_t<ComplexCoefficients, C, T>;
+  poly::polynomial_t<Coefficient, Degree> p{};
+  for (int d = 0; d <= Degree; ++d) {
+    auto const a = T((d * 7) % 19 - 9) / T(32);
+    if constexpr (ComplexCoefficients)
+      p[d] = C{a, T((d * 11) % 17 - 8) / T(32)};
+    else
+      p[d] = a;
+  }
+  auto const cycle = poly::prepare_cyclic_points<Count, T>();
+  for (int sample = 0; sample < 25; ++sample) {
+    auto const x = C{T(sample - 12) / T(16), T(0.125)};
+    auto const values = cycle(p, x);
+    for (int k = 0; k < Count; ++k) {
+      auto const point = x * cycle.roots()[k];
+      auto const z = std::complex<long double>{point};
+      auto power = std::complex<long double>{1};
+      auto reference = std::complex<long double>{};
+      for (int d = 0; d <= Degree; ++d) {
+        reference += std::complex<long double>{p.coeff(d)} * power;
+        power *= z;
+      }
+      auto const error =
+          std::abs(std::complex<long double>{values[k]} - reference);
+      if (!std::isfinite(error) ||
+          error > 16 * std::numeric_limits<T>::epsilon() * (Degree + 1) *
+                      (1 + std::abs(reference)))
+        return false;
+    }
+  }
+  return true;
+}
 } // namespace
 
 int main() {
+  ut::test("cyclic_points_match_independent_power_sums") = [] {
+    ut::expect(
+        numerical_grid<1, 0, double>() && numerical_grid<2, 1, double>() &&
+        numerical_grid<2, 8, double>() && numerical_grid<3, 2, double>() &&
+        numerical_grid<3, 16, double>() && numerical_grid<4, 31, double>() &&
+        numerical_grid<8, 64, double>() && numerical_grid<16, 65, double>() &&
+        numerical_grid<5, 31, float>() && numerical_grid<8, 64, float>() &&
+        numerical_grid<8, 31, double, true>());
+  };
   ut::test("binomial_reduction_matches_monic_reduction") = [] {
     poly::polynomial_t<int, 7> p{1, -2, 0, 3, -1, 2, 0, 4};
     for (int a : {-2, 0, 1, 3}) {
@@ -117,6 +166,38 @@ int main() {
     }
     ut::expect(ut::throws<std::invalid_argument>(
         [&] { (void)poly::remainder_monic(p, poly::literal<2, 0, 1>()); }));
+  };
+  ut::test("cyclic_evaluation_retains_taylor_grading") = [] {
+    auto const cycle = poly::prepare_cyclic_points<8>();
+    auto const jet = poly::taylor_series<double, 2>{0.125, 1.0, 0.5};
+    auto const values = cycle(p, jet);
+    static_assert(decltype(values)::value_type::degree == 2);
+    for (std::size_t k = 0; k < values.size(); ++k) {
+      auto const expected =
+          poly::evaluate(poly::horner, p, jet * cycle.roots()[k]);
+      for (int d = 0; d <= 2; ++d)
+        ut::expect(std::abs(values[k].coeff(d) - expected.coeff(d)) < 1e-11);
+    }
+  };
+  ut::test("origin_one_and_coefficient_jets_use_the_same_fragments") = [] {
+    auto const cycle = poly::prepare_cyclic_points<4>();
+    auto const values = cycle(p);
+    for (std::size_t k = 0; k < values.size(); ++k)
+      ut::expect(std::abs(values[k] -
+                          poly::evaluate(poly::horner, p, cycle.roots()[k])) <
+                 1e-12);
+    using Jet = poly::dual<double>;
+    auto const coefficients =
+        poly::polynomial_t{Jet{1, 2}, Jet{3, 4}, Jet{5, 6}};
+    auto const jets = cycle(coefficients, 0.5);
+    for (std::size_t k = 0; k < jets.size(); ++k) {
+      auto const expected =
+          poly::evaluate(poly::horner, coefficients, 0.5 * cycle.roots()[k]);
+      ut::expect(std::abs(jets[k].derivative<0>() - expected.derivative<0>()) <
+                 1e-12);
+      ut::expect(std::abs(jets[k].derivative<1>() - expected.derivative<1>()) <
+                 1e-12);
+    }
   };
   ut::test("two_point_generalization_agrees_with_opposite_points") = [] {
     for (double x : {-1.0, -0.5, 0.0, 0.5, 1.0}) {

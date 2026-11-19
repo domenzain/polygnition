@@ -82,6 +82,11 @@ public:
       roots_[k] = roots_[k - 1] * omega;
   }
 
+  // Each entry promises omega^k, with the same cyclic/half-turn identities.
+  constexpr explicit cyclic_points_prepared_t(
+      std::array<Root, Count> const &roots)
+      : roots_(roots) {}
+
   [[nodiscard]] constexpr auto const &roots() const { return roots_; }
 
   template <typename P, typename X>
@@ -127,6 +132,34 @@ template <std::size_t Count, closed_ring Root>
            Count <= static_cast<std::size_t>(std::numeric_limits<int>::max()))
 [[nodiscard]] constexpr auto prepare_cyclic_points(Root const &omega) {
   return cyclic_points_prepared_t<Count, Root>{omega};
+}
+
+// Convenience roots in the complex plane. These rounded roots satisfy the
+// exact cyclic identities only to floating-point accuracy.
+template <std::size_t Count, std::floating_point T = double>
+  requires(Count > 0 &&
+           Count <= static_cast<std::size_t>(std::numeric_limits<int>::max()))
+[[nodiscard]] auto prepare_cyclic_points() {
+  using C = std::complex<T>;
+  std::array<C, Count> roots{};
+  // Form each root independently to avoid radial drift from repeated powers
+  // of one rounded root. Preserve the exactly representable cardinal points.
+  for (std::size_t k = 0; k < Count; ++k) {
+    if (k == 0)
+      roots[k] = C{1, 0};
+    else if (Count % 2 == 0 && k == Count / 2)
+      roots[k] = C{-1, 0};
+    else if (Count % 4 == 0 && k == Count / 4)
+      roots[k] = C{0, 1};
+    else if (Count % 4 == 0 && k == Count - Count / 4)
+      roots[k] = C{0, -1};
+    else {
+      auto const angle = 2 * std::numbers::pi_v<long double> * k / Count;
+      roots[k] =
+          C{static_cast<T>(std::cos(angle)), static_cast<T>(std::sin(angle))};
+    }
+  }
+  return cyclic_points_prepared_t<Count, C>{roots};
 }
 
 template <std::size_t Count, typename P, typename X, typename Root>

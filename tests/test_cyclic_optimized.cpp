@@ -23,7 +23,7 @@ double uniform(std::uint64_t &state) {
 
 using C = std::complex<double>;
 [[gnu::noinline]] bool inspect(poly::polynomial_t<double, 8> const &p, C x) {
-  auto plan = poly::prepare_cyclic_points<2>(C{-1, 0});
+  auto plan = poly::prepare_cyclic_points<2>();
   auto values = plan(p, x);
   auto pair = poly::evaluate_opposite_points(p, x);
   auto a = poly::detail::variable_power<2>(x);
