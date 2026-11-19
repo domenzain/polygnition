@@ -189,6 +189,28 @@ static_assert(expansion.derivative<0>() == 11.0);
 static_assert(expansion.derivative<1>() == 6.0);
 ```
 
+## Compose models before evaluating them
+
+A polynomial is also an argument. Include `polygnition/arithmetic.hpp` and use
+the same call syntax for composition:
+
+```cpp
+constexpr auto t2 = poly::literal<2, 0, -1>();
+constexpr auto t3 = poly::literal<4, 0, -3, 0>();
+constexpr auto t6 = t3(t2);
+static_assert(t6 == poly::literal<32, 0, -48, 0, 18, 0, -1>());
+static_assert(std::is_empty_v<decltype(t6)>);
+```
+
+Nested polynomial coefficients support the same arithmetic, so a multivariate
+model can be assembled with `+` and `*`, then reduced to a trajectory with
+`model(x_of_t, y_of_t)`. The result can be differentiated, expanded as a Taylor
+series, prepared, and evaluated in batches. Taylor series can themselves carry
+polynomial coefficients while retaining their truncation order.
+
+See [the trajectory example](examples/composition_showcase.cpp) and
+[the algebra design and implementation comparison](docs/algebra.md).
+
 ## Evaluation strategies
 
 | Strategy | Use it for |
@@ -468,6 +490,14 @@ Specialize extension traits in `polygnition::polynomial`: `evaluation_scheme`,
 `polynomial_subject_traits`, `coefficient_embedding_traits`,
 `coefficient_lift_traits`, and `rebind_value_storage_like`. Multivariate Horner remains a separate explicit
 algorithm, not an `evaluation_scheme`.
+
+`coefficient_embedding_traits<Coeff, Var>::type` chooses how coefficients enter
+an evaluation. Arithmetic determines the intermediate and final result types.
+Numeric defaults preserve the promotion lattice; polynomial arguments embed
+constants with the appropriate grading. A custom Horner domain needs coefficient
+embedding and its FMA recurrence, without a closed-ring requirement or a separate
+result-type formula. See [the embedding contract](docs/algebra.md#coefficient-embedding)
+for scheme extensions and limits.
 
 A coefficient-bearing polynomial subject is a sized random-access range of
 exactly `degree + 1` coefficients. `p[i]` and iteration follow the dense

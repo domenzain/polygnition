@@ -15,6 +15,7 @@ endfunction()
 
 polygnition_add_benchmark(algorithm_selection_probe)
 polygnition_add_benchmark(batch_throughput_probe)
+polygnition_add_benchmark(composition_probe)
 
 if (POLYGNITION_FULL_BATCH_THROUGHPUT_SWEEP)
   target_compile_definitions(batch_throughput_probe PRIVATE
