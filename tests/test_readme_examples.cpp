@@ -2,6 +2,7 @@
 #include <array>
 #include <cmath>
 #include <complex>
+#include <polygnition/knuth_eve.hpp>
 #include <polygnition/poly.hpp>
 #include <type_traits>
 
@@ -64,6 +65,19 @@ int main() {
     ut::expect(std::isfinite(response.h.real()));
     ut::expect(std::isfinite(response.h.imag()));
     ut::expect(std::isfinite(response.magnitude_db));
+  };
+
+  ut::test("readme_knuth_eve") = [] {
+    constexpr auto p =
+        poly::literal<2.0, 3.0, 4.0, -7.0, -70.0, -29.0>();
+    constexpr auto odd = poly::knuth_eve_odd_part(p);
+    static_assert(odd == poly::literal<2.0, 4.0, -70.0>());
+
+    constexpr auto pre = poly::preprocess_knuth_eve(p, std::array{5.0, -7.0});
+    static_assert(pre(0.25) == poly::evaluate(poly::horner, p, 0.25));
+
+    constexpr auto eve_error = poly::error_bound(poly::knuth_eve, pre, 1.0);
+    static_assert(eve_error > 0.0);
   };
 
 }

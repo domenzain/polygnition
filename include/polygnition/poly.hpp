@@ -27,6 +27,7 @@ struct motzkin_t {};
 struct multivariate_horner_t {};
 struct estrin_t {};
 struct compensated_t {};
+struct knuth_eve_t {};
 template <int K> struct dorn_t {
   static_assert(K > 1, "Dorn decomposition needs at least two residue classes");
   static constexpr int stride = K;
@@ -40,6 +41,7 @@ inline constexpr algorithm::motzkin_t motzkin{};
 inline constexpr algorithm::multivariate_horner_t multivariate_horner{};
 inline constexpr algorithm::estrin_t estrin{};
 inline constexpr algorithm::compensated_t compensated{};
+inline constexpr algorithm::knuth_eve_t knuth_eve{};
 template <int K> inline constexpr algorithm::dorn_t<K> dorn{};
 
 template <typename T> struct polynomial_subject_traits;
@@ -512,6 +514,24 @@ template <typename A, typename B>
 using coefficient_join_t = typename coefficient_join<
     std::remove_cvref_t<A>, std::remove_cvref_t<B>>::type;
 
+template <typename... T> struct coefficient_join_all {};
+
+template <typename T> struct coefficient_join_all<T> {
+  using type = std::remove_cvref_t<T>;
+};
+
+template <typename A, typename B, typename... Rest>
+  requires requires {
+    typename coefficient_join_all<coefficient_join_t<A, B>, Rest...>::type;
+  }
+struct coefficient_join_all<A, B, Rest...> {
+  using type = typename coefficient_join_all<coefficient_join_t<A, B>,
+                                             Rest...>::type;
+};
+
+template <typename... T>
+using coefficient_join_all_t = typename coefficient_join_all<T...>::type;
+
 // A substitution starts with a constant in the argument's algebra. Ordinary
 // degrees can grow; a quotient algebra keeps its truncation order, recursively.
 template <typename T, bool = coefficient_polynomial_subject<T>>
@@ -931,7 +951,8 @@ evaluate_multivariate(Selector const &, P const &p, Var const &x,
 }
 
 // Horner substitution at shift + ε gives the shift of TAOCP vol. 2,
-// §4.6.4, eq. (7) (p. 489), as in ex. 2 (p. 515), truncated to OutputOrder.
+// §4.6.4, eq. (7) (p. 489), as in ex. 2 (p. 515). Taylor expansion and
+// Knuth-Eve preparation share this recurrence, truncated to OutputOrder.
 template <typename R, int OutputOrder, typename P, typename X>
   requires(OutputOrder >= 0) && coefficient_polynomial_subject<P>
 [[nodiscard]] constexpr auto truncated_shift_composition(P const &p,
@@ -964,6 +985,20 @@ fma_step(Accum accum, Var const &x, Coeff const &coeff)
     -> std::decay_t<decltype(polygnition::fma(accum, x,
                                               lift_coefficient<Seed>(coeff)))> {
   return polygnition::fma(accum, x, lift_coefficient<Seed>(coeff));
+}
+
+// Factor successive Horner steps by the shared square minus each quadratic root.
+template <typename Seed, typename Accum, typename Factor, typename Coefficient,
+          std::size_t... I>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+indexed_fma_fold(Accum accum, Factor factor, Coefficient coefficient,
+                 std::index_sequence<I...> indices) {
+  return indexed_fold(
+      accum,
+      [&](auto const &value, auto index) {
+        return fma_step<Seed>(value, factor(index), coefficient(index));
+      },
+      indices);
 }
 
 template <typename Seed, typename Coeff, typename Var>
@@ -2411,6 +2446,11 @@ template <auto... Cs>
       static_cast<value_type>(Cs)...}>{};
 }
 } // namespace polygnition::polynomial
+
+// Keep the Knuth-Eve tag, scheme, and selection traits visible together in every
+// translation unit that includes the core header.  The header includes this file
+// when used directly; #pragma once makes the cycle harmless.
+#include "polygnition/knuth_eve.hpp"
 
 namespace std {
 

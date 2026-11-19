@@ -134,6 +134,8 @@ def check(args, build_dir: Path):
     dorn2_degree20 = function_body(assembly, "polygnition_codegen_dorn2_degree20")
     dorn6_degree48 = function_body(assembly, "polygnition_codegen_dorn6_degree48")
     estrin_degree20 = function_body(assembly, "polygnition_codegen_estrin_degree20")
+    knuth_eve_degree5 = function_body(
+        assembly, "polygnition_codegen_knuth_eve_degree5")
 
     reject(r"\b(v?divs[sd]|divs[sd]|call)\b", static_motzkin,
            "static Motzkin coefficients regressed to runtime preprocessing")
@@ -169,6 +171,11 @@ def check(args, build_dir: Path):
         raise AssertionError("explicit Estrin evaluation did not lower to FMA chains")
     reject(r"\b(call|j[a-z]+)\b", estrin_degree20,
            "explicit Estrin evaluation should be straight-line code")
+    if count_fma(knuth_eve_degree5) < 3:
+        raise AssertionError(
+            "preprocessed Knuth-Eve evaluation did not lower to FMA chains")
+    reject(r"\b(v?divs[sd]|divs[sd]|call|j[a-z]+)\b", knuth_eve_degree5,
+           "preprocessed Knuth-Eve evaluation should be straight-line code without runtime preprocessing")
 
 
 def main():

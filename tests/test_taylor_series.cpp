@@ -36,6 +36,11 @@ concept can_call_at = requires(P p, X x) { p(x); };
 template <typename A, typename B>
 concept can_long_divide = requires(A a, B b) { poly::divide(a, b); };
 
+template <typename... T>
+concept coefficients_have_join = requires {
+  typename poly::detail::coefficient_join_all_t<T...>;
+};
+
 struct unrelated_center {};
 
 using counted = dev::counted_scalar;
@@ -69,6 +74,7 @@ static_assert(poly::automatically_evaluatable<poly::taylor_series<double, 2>,
 static_assert(!can_long_divide<poly::dual<double>, poly::dual<double>>);
 static_assert(!can_long_divide<poly::polynomial_t<double, 2>,
                                poly::dual<double>>);
+static_assert(!coefficients_have_join<double, double, poly::dual<double>>);
 } // namespace
 
 int main() {

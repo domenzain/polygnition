@@ -1,8 +1,10 @@
 #include "codegen_bridge.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <complex>
 #include <polygnition/arithmetic.hpp>
+#include <polygnition/knuth_eve.hpp>
 #include <utility>
 
 namespace poly = polygnition::polynomial;
@@ -120,6 +122,13 @@ polygnition_codegen_estrin_degree20(double x) {
   return poly::evaluate(poly::estrin, p, x);
 }
 
+extern "C" [[gnu::noinline, gnu::used]] double
+polygnition_codegen_knuth_eve_degree5(double x) {
+  constexpr auto p = poly::literal<2.0, 3.0, 4.0, -7.0, -70.0, -29.0>();
+  constexpr auto pre = poly::preprocess_knuth_eve(p, std::array{5.0, -7.0});
+  return poly::evaluate(poly::knuth_eve, pre, x);
+}
+
 int main() {
   double const coeffs[5]{2.0, -5.0, 7.0, -11.0, 13.0};
   double const xs[6]{-1.25, -0.5, 0.0, 0.25, 0.875, 1.5};
@@ -152,6 +161,8 @@ int main() {
     auto const static_bridge_degree20 =
         polygnition_codegen_static_bridge_degree20(x);
     auto const horner_degree48 = poly::evaluate(poly::horner, make_literal<48>(), x);
+    auto const knuth_eve_degree5 =
+        polygnition_codegen_knuth_eve_degree5(x);
     if (std::abs(static_motzkin - runtime_motzkin) > 1e-10) {
       return 1;
     }
@@ -177,6 +188,14 @@ int main() {
     if (!close_relative(polygnition_codegen_estrin_degree20(x), horner_degree20,
                         1e-12)) {
       return 7;
+    }
+    if (!close_relative(
+            knuth_eve_degree5,
+            poly::evaluate(
+                poly::horner,
+                poly::literal<2.0, 3.0, 4.0, -7.0, -70.0, -29.0>(), x),
+            1e-12)) {
+      return 15;
     }
   }
   return 0;

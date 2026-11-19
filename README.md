@@ -122,6 +122,33 @@ struct response_t {
 | `poly::compensated` | Error-free-transform Horner for users who want a high-accuracy explicit path while staying constexpr-friendly in C++23. |
 | `poly::multivariate_horner` | Polynomials whose coefficients are themselves callable polynomials. |
 
+`polygnition/knuth_eve.hpp` adds a preprocessed Knuth-Eve evaluator for users
+who can supply the roots of the odd part of `p(x + shift)`. Raw polynomials are
+not automatically transformed into Knuth-Eve form because root selection is a
+numerical policy. The preprocessed form supports `evaluate` and `error_bound`.
+
+```cpp
+#include <array>
+#include <polygnition/knuth_eve.hpp>
+
+namespace poly = polygnition::polynomial;
+
+constexpr auto p = poly::literal<2.0, 3.0, 4.0, -7.0, -70.0, -29.0>();
+constexpr auto odd = poly::knuth_eve_odd_part(p);
+static_assert(odd == poly::literal<2.0, 4.0, -70.0>());
+
+constexpr auto pre = poly::preprocess_knuth_eve(p, std::array{5.0, -7.0});
+static_assert(pre(0.25) == poly::evaluate(poly::horner, p, 0.25));
+
+constexpr auto eve_error = poly::error_bound(poly::knuth_eve, pre, 1.0);
+static_assert(eve_error > 0.0);
+```
+
+The codegen contract checks that constexpr-preprocessed Knuth-Eve evaluation
+stays straight-line FMA code with no runtime preprocessing. Its error bound is
+computed on the preprocessed quadratic-chain representation, so it stays useful
+even when the source coefficients are no longer in hand.
+
 ## Algebra helpers
 
 `polygnition/arithmetic.hpp` provides dense polynomial arithmetic while keeping
@@ -160,6 +187,10 @@ type-level polynomial constant and ordinary `taylor_series` multiplication
 for a truncated product. The earlier interfaces were named `cval` and
 `multiply_truncated`. The series order determines how many coefficients the
 product retains.
+
+`POLYGNITION_DETAIL_ALWAYS_INLINE` is intentionally left defined after including
+`poly.hpp`.  It is prefixed, implementation-only, and shared by follow-on
+headers that participate in the same inline/codegen contract.
 
 A coefficient-bearing polynomial subject is a sized random-access range of
 exactly `degree + 1` coefficients. `p[i]` and iteration follow the dense

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <limits>
 #include <polygnition/poly.hpp>
+#include <polygnition/knuth_eve.hpp>
 #include <polygnition/taylor.hpp>
 #include <type_traits>
 
@@ -156,6 +157,9 @@ static_assert(can_compute_algorithm_error_bound<
               poly::algorithm::motzkin_t, poly::polynomial_t<double, 4>,
               poly::dual<double>>);
 static_assert(can_compute_algorithm_error_bound<
+              poly::algorithm::knuth_eve_t,
+              poly::knuth_eve_preprocessed_t<double, 5>, poly::dual<double>>);
+static_assert(can_compute_algorithm_error_bound<
               poly::algorithm::horner_t, poly::polynomial_t<double, 4>,
               poly::dual<polygnition::split_complex<double>>>);
 static_assert(can_compute_algorithm_error_bound<
@@ -218,6 +222,12 @@ int main() {
         poly::knuth, p, std::complex<double>{unused, unused});
     ut::expect(got == std::complex<double>{7.0, 0.0});
     ut::expect(poly::error_bound(poly::knuth, p, unused) == 0.0);
+    ut::expect((std::fetestexcept(FE_INVALID) & FE_INVALID) == 0);
+
+    auto const eve = poly::preprocess_knuth_eve(p, std::array<double, 0>{});
+    std::feclearexcept(FE_ALL_EXCEPT);
+    ut::expect(poly::evaluate(poly::knuth_eve, eve, unused) == 7.0);
+    ut::expect(poly::error_bound(poly::knuth_eve, eve, unused) == 0.0);
     ut::expect((std::fetestexcept(FE_INVALID) & FE_INVALID) == 0);
 
     using inner = poly::polynomial_t<double, 2>;
@@ -429,6 +439,10 @@ int main() {
     constexpr auto knuth_source =
         poly::literal<0.206572083826147, 0.413144167652294,
                       0.206572083826147>();
+    constexpr auto eve_source =
+        poly::literal<2.0, 3.0, 4.0, -7.0, -70.0, -29.0>();
+    constexpr auto eve_preprocessed =
+        poly::preprocess_knuth_eve(eve_source, std::array{5.0, -7.0});
     constexpr auto radius = 1.5;
     auto const diagonal = radius / std::sqrt(2.0);
     auto const points =
@@ -478,6 +492,7 @@ int main() {
     check(poly::dorn<2>, knuth_source, knuth_source, false);
     check(poly::motzkin, motzkin_source, motzkin_source, true);
     check(poly::knuth, knuth_source, knuth_source, true);
+    check(poly::knuth_eve, eve_preprocessed, eve_source, true);
   };
 
   ut::test("multivariate_horner_error_bound_covers_nested_oracle") = [] {
