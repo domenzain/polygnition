@@ -1,5 +1,7 @@
 option(POLYGNITION_FETCH_GOOGLE_BENCHMARK
        "Fetch Google Benchmark when benchmark::benchmark is not available" OFF)
+option(POLYGNITION_FULL_BATCH_THROUGHPUT_SWEEP
+       "Instantiate the full explicit lane/unroll batch calibration sweep" OFF)
 
 function(polygnition_add_benchmark target)
   add_executable(${target} ${target}.cpp)
@@ -12,6 +14,13 @@ function(polygnition_add_benchmark target)
 endfunction()
 
 polygnition_add_benchmark(algorithm_selection_probe)
+polygnition_add_benchmark(batch_throughput_probe)
+
+if (POLYGNITION_FULL_BATCH_THROUGHPUT_SWEEP)
+  target_compile_definitions(batch_throughput_probe PRIVATE
+    POLYGNITION_FULL_BATCH_THROUGHPUT_SWEEP=1
+  )
+endif()
 
 if (NOT TARGET benchmark::benchmark AND POLYGNITION_FETCH_GOOGLE_BENCHMARK)
   set(BENCHMARK_ENABLE_TESTING off)

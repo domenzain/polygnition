@@ -577,6 +577,15 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
+The lightweight benchmark probes are opt-in:
+
+```sh
+cmake -S . -B build-bench -G Ninja -DBENCHMARK=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build-bench --target algorithm_selection_probe batch_throughput_probe
+./build-bench/benchmark/algorithm_selection_probe
+./build-bench/benchmark/batch_throughput_probe
+```
+
 Google Benchmark based suites are built only when `benchmark::benchmark` is
 available or `POLYGNITION_FETCH_GOOGLE_BENCHMARK=ON` is supplied.
 
