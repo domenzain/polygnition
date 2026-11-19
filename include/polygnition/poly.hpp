@@ -315,6 +315,15 @@ effective_degree_from_coefficients(Coefficients const &coefficients,
          static_cast<int>(first_nonzero - std::ranges::begin(coefficients));
 }
 
+template <polynomial_t P>
+[[nodiscard]] consteval auto static_polynomial_effective_degree() -> int {
+  using source_type = std::remove_cvref_t<decltype(P)>;
+  return effective_degree_from_coefficients(P, source_type::degree);
+}
+
+[[nodiscard]] consteval auto representable_degree(int degree) -> int {
+  return degree < 0 ? 0 : degree;
+}
 template <typename T> struct value_shape {
   using scalar_type = std::remove_cvref_t<T>;
 };

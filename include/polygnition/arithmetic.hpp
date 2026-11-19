@@ -11,6 +11,36 @@
 
 namespace polygnition::polynomial {
 namespace detail {
+template <polynomial_t P>
+[[nodiscard]] consteval auto effective_degree_value() -> int {
+  return representable_degree(static_polynomial_effective_degree<P>());
+}
+
+template <polynomial_t P, int NewDegree, std::size_t... I>
+[[nodiscard]] consteval auto trim_static_value_impl(std::index_sequence<I...>) {
+  using source_type = std::remove_cvref_t<decltype(P)>;
+  using T = typename source_type::value_type;
+  constexpr int source_degree = source_type::degree;
+  return polynomial_t<T, NewDegree>{
+      P[static_cast<std::size_t>(source_degree - NewDegree) + I]...};
+}
+
+template <polynomial_t P>
+[[nodiscard]] consteval auto trim_static_value() {
+  constexpr int new_degree = effective_degree_value<P>();
+  return trim_static_value_impl<P, new_degree>(
+      std::make_index_sequence<static_cast<std::size_t>(new_degree + 1)>{});
+}
+
+template <polynomial_t P>
+using trimmed_static_poly_t = static_poly<trim_static_value<P>()>;
+
+template <typename T>
+concept extended_polynomial_operand =
+    graded_polynomial_operand<T> &&
+    std::same_as<typename polynomial_subject_traits_t<T>::grading,
+                 extend_grading>;
+
 template <typename T> struct scalar_graded_view {
   T const *value;
 
@@ -245,6 +275,22 @@ template <typename P>
 }
 
 } // namespace detail
+
+template <typename P>
+  requires detail::extended_polynomial_operand<P> &&
+           (!detail::static_polynomial_subject<std::remove_cvref_t<P>> ||
+            requires(detail::graded_operand_coefficient_t<P> coeff) {
+              { coeff == detail::graded_operand_coefficient_t<P>{} } ->
+                  std::convertible_to<bool>;
+            })
+[[nodiscard]] constexpr auto trim(P const &p) {
+  if constexpr (detail::static_polynomial_subject<std::remove_cvref_t<P>>) {
+    constexpr auto value = detail::static_operand_polynomial<P>();
+    return detail::trimmed_static_poly_t<value>{};
+  } else {
+    return p;
+  }
+}
 
 template <typename P>
   requires requires(P const &p) { detail::negate_polynomial_like(p); }

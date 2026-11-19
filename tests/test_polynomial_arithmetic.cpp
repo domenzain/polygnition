@@ -13,6 +13,9 @@ namespace ut = boost::ut;
 template <typename P>
 concept polynomial_negatable = requires(P p) { -p; };
 
+template <typename P>
+concept polynomial_trimmable = requires(P p) { poly::trim(p); };
+
 template <typename P, typename S>
 concept scalar_addable = requires(P p, S s) {
   p + s;
@@ -112,6 +115,19 @@ static_assert(
     scalar_subtractable<poly::polynomial_t<minimal_ring, 1>, minimal_ring>);
 static_assert(
     polynomial_negatable<poly::polynomial_t<additive_group_coefficient, 1>>);
+static_assert(
+    polynomial_trimmable<poly::polynomial_t<additive_group_coefficient, 1>>);
+constexpr auto additive_static = poly::static_poly<
+    poly::polynomial_t<additive_group_coefficient, 2>{
+        additive_group_coefficient{}, additive_group_coefficient{},
+        additive_group_coefficient{7}}>{};
+static_assert(polynomial_trimmable<decltype(additive_static)>);
+static_assert(std::is_same_v<
+              decltype(poly::trim(additive_static)),
+              poly::static_poly<
+                  poly::polynomial_t<additive_group_coefficient, 0>{
+                      additive_group_coefficient{7}}>>);
+
 auto check_common_effective_degree_coefficient_types(auto check) -> void {
   check(1.0F);
   check(1.0);
@@ -247,6 +263,22 @@ int main() {
 
     // then the result is the zero polynomial
     ut::expect(zero == poly::polynomial_t{0., 0., 0.});
+  };
+
+  ut::test("static_arithmetic_preserves_storage_degree_until_trimmed") = [] {
+    auto constexpr sum = poly::literal<1.0, 2.0>() + poly::literal<-1.0, 3.0>();
+    auto constexpr zero = poly::literal<1.0, 2.0>() - poly::literal<1.0, 2.0>();
+
+    static_assert(std::is_same_v<decltype(sum),
+                                 decltype(poly::literal<0.0, 5.0>()) const>);
+    static_assert(std::is_same_v<decltype(zero),
+                                 decltype(poly::literal<0.0, 0.0>()) const>);
+    static_assert(std::is_same_v<decltype(poly::trim(sum)),
+                                 decltype(poly::literal<5.0>())>);
+    static_assert(std::is_same_v<decltype(poly::trim(zero)),
+                                 decltype(poly::literal<0.0>())>);
+    static_assert(poly::trim(sum) == poly::literal<5.0>());
+    ut::expect(zero == poly::polynomial_t{0.0, 0.0});
   };
 
   ut::test("scalar_lifts_to_constant_polynomial") = [] {
