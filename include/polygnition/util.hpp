@@ -530,6 +530,20 @@ load_split_complex_aos(split_complex<Scalar> const *ptr) noexcept
   }
   return out;
 }
+
+template <typename Lane, typename Scalar>
+  requires split_complex_lane_loadable<Lane, Scalar>
+[[nodiscard]] constexpr auto load_split_complex_soa(
+    Scalar const *real_ptr, Scalar const *imag_ptr) noexcept
+    -> split_complex<Lane> {
+  split_complex<Lane> out{};
+  for (auto i = std::size_t{}; i < Lane::size(); ++i) {
+    out.real[i] = real_ptr[i];
+    out.imag[i] = imag_ptr[i];
+  }
+  return out;
+}
+
 template <typename Lane, typename Scalar>
   requires split_complex_lane_storable<Lane, Scalar>
 constexpr void store_split_complex_aos(split_complex<Lane> const &z,
@@ -537,6 +551,17 @@ constexpr void store_split_complex_aos(split_complex<Lane> const &z,
   for (auto i = std::size_t{}; i < Lane::size(); ++i) {
     ptr[i] = split_complex<Scalar>{static_cast<Scalar>(z.real[i]),
                                    static_cast<Scalar>(z.imag[i])};
+  }
+}
+
+template <typename Lane, typename Scalar>
+  requires split_complex_lane_storable<Lane, Scalar>
+constexpr void store_split_complex_soa(split_complex<Lane> const &z,
+                                       Scalar *real_ptr,
+                                       Scalar *imag_ptr) noexcept {
+  for (auto i = std::size_t{}; i < Lane::size(); ++i) {
+    real_ptr[i] = static_cast<Scalar>(z.real[i]);
+    imag_ptr[i] = static_cast<Scalar>(z.imag[i]);
   }
 }
 } // namespace detail

@@ -460,6 +460,16 @@ template <typename T> struct batch_output_t {
   std::span<T> values;
 };
 
+template <typename T> struct split_complex_input_t {
+  std::span<T const> real;
+  std::span<T const> imag;
+};
+
+template <typename T> struct split_complex_output_t {
+  std::span<T> real;
+  std::span<T> imag;
+};
+
 namespace detail {
 template <typename Range>
 concept batch_descriptor_input_range =
@@ -471,6 +481,9 @@ concept batch_descriptor_output_range =
     (std::is_lvalue_reference_v<Range> ||
      polygnition::detail::is_span_v<Range>);
 
+template <typename A, typename B>
+concept same_batch_descriptor_value =
+    std::same_as<std::ranges::range_value_t<A>, std::ranges::range_value_t<B>>;
 } // namespace detail
 
 template <typename Range>
@@ -490,6 +503,35 @@ template <typename Range>
       polygnition::detail::writable_span_from_range(std::forward<Range>(range));
   using value_type = typename decltype(values)::element_type;
   return batch_output_t<value_type>{values};
+}
+
+template <typename RealRange, typename ImagRange>
+  requires detail::batch_descriptor_input_range<RealRange> &&
+           detail::batch_descriptor_input_range<ImagRange> &&
+           detail::same_batch_descriptor_value<RealRange, ImagRange>
+[[nodiscard]] constexpr auto split_complex_input(RealRange &&real,
+                                                 ImagRange &&imag) {
+  auto real_values =
+      polygnition::detail::span_from_range(std::forward<RealRange>(real));
+  auto imag_values =
+      polygnition::detail::span_from_range(std::forward<ImagRange>(imag));
+  using value_type =
+      std::remove_const_t<typename decltype(real_values)::element_type>;
+  return split_complex_input_t<value_type>{real_values, imag_values};
+}
+
+template <typename RealRange, typename ImagRange>
+  requires detail::batch_descriptor_output_range<RealRange> &&
+           detail::batch_descriptor_output_range<ImagRange> &&
+           detail::same_batch_descriptor_value<RealRange, ImagRange>
+[[nodiscard]] constexpr auto split_complex_output(RealRange &&real,
+                                                  ImagRange &&imag) {
+  auto real_values = polygnition::detail::writable_span_from_range(
+      std::forward<RealRange>(real));
+  auto imag_values = polygnition::detail::writable_span_from_range(
+      std::forward<ImagRange>(imag));
+  using value_type = typename decltype(real_values)::element_type;
+  return split_complex_output_t<value_type>{real_values, imag_values};
 }
 
 template <typename Algorithm, typename E, typename X, typename R>
@@ -712,9 +754,186 @@ tag_invoke(evaluate_t, algorithm::tuned_t<Profile>, P const &p,
                                               p, {.xs = xs, .out = out});
 }
 
+template <typename R> struct complex_split_span {
+  std::span<R> real;
+  std::span<R> imag;
+};
+
 namespace detail {
+template <typename Algorithm, typename P, typename X, typename R>
+concept complex_split_batch_evaluable =
+    executable_algorithm<Algorithm> && selectable_univariate_subject<P> &&
+    std::floating_point<X> && std::floating_point<R> &&
+    requires(Algorithm algorithm, P const &p, split_complex<X> z) {
+      requires split_complex_like<decltype(evaluate(algorithm, p, z))>;
+      { evaluate(algorithm, p, z).real } -> std::convertible_to<R>;
+      { evaluate(algorithm, p, z).imag } -> std::convertible_to<R>;
+    };
+
+template <typename X, typename R> struct split_complex_soa_batch_storage {
+  std::span<X const> real;
+  std::span<X const> imag;
+  std::span<R> out_real;
+  std::span<R> out_imag;
+
+  using scalar_argument_type = split_complex<X>;
+  using result_type = complex_split_span<R>;
+
+  template <typename Evaluator>
+  static constexpr bool accepts = requires(Evaluator const &evaluator,
+                                           split_complex<X> const &z) {
+    requires split_complex_like<decltype(evaluator(z))>;
+    { evaluator(z).real } -> std::convertible_to<R>;
+    { evaluator(z).imag } -> std::convertible_to<R>;
+  };
+
+  POLYGNITION_DETAIL_ALWAYS_INLINE constexpr void require_sizes() const {
+    require_equal_batch_sizes(real.size(), imag.size());
+    require_equal_batch_sizes(real.size(), out_real.size());
+    require_equal_batch_sizes(real.size(), out_imag.size());
+  }
+
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+  size() const noexcept -> std::size_t {
+    return real.size();
+  }
+
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+  result() const noexcept -> result_type {
+    return {.real = out_real, .imag = out_imag};
+  }
+
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+  batch_inputs_stable() const noexcept -> bool {
+    return batch_range_stable(real.data(), real.size(), out_real.data(),
+                              out_real.size()) &&
+           batch_range_stable(imag.data(), imag.size(), out_imag.data(),
+                              out_imag.size()) &&
+           batch_ranges_disjoint(real.data(), real.size(), out_imag.data(),
+                                 out_imag.size()) &&
+           batch_ranges_disjoint(imag.data(), imag.size(), out_real.data(),
+                                  out_real.size()) &&
+           batch_ranges_disjoint(out_real.data(), out_real.size(),
+                                  out_imag.data(), out_imag.size());
+  }
+
+  template <typename Lane>
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+  load_lane(std::size_t i) const {
+    static_assert(split_complex_like<Lane>,
+                  "split-complex batches need split-complex lane arguments");
+    using component_t = typename Lane::value_type;
+    if constexpr (simd_like<component_t>) {
+      return polygnition::detail::load_split_complex_soa<component_t>(
+          real.data() + i, imag.data() + i);
+    } else {
+      return Lane{real[i], imag[i]};
+    }
+  }
+
+  template <typename Value>
+    requires requires(Value const &v, R *dst) {
+      polygnition::detail::store_split_complex_soa(v, dst, dst);
+    }
+  POLYGNITION_DETAIL_ALWAYS_INLINE constexpr void
+  store_lane(std::size_t i, Value const &value) const {
+    polygnition::detail::store_split_complex_soa(value, out_real.data() + i,
+                                                 out_imag.data() + i);
+  }
+
+  [[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+  load_scalar(std::size_t i) const -> split_complex<X> {
+    return {real[i], imag[i]};
+  }
+
+  template <typename Value>
+  POLYGNITION_DETAIL_ALWAYS_INLINE constexpr void
+  store_scalar(std::size_t i, Value const &value) const {
+    out_real[i] = static_cast<R>(value.real);
+    out_imag[i] = static_cast<R>(value.imag);
+  }
+};
+
 
 } // namespace detail
+
+template <typename Algorithm, typename P, typename X, typename R>
+  requires detail::complex_split_batch_evaluable<Algorithm, P, X, R>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+tag_invoke(evaluate_t, Algorithm algorithm, P const &p, std::span<X const> real,
+           std::span<X const> imag, std::span<R> out_real,
+           std::span<R> out_imag) -> complex_split_span<R> {
+  return detail::evaluate_batch_with_transport<
+      Algorithm, P, detail::split_complex_soa_batch_storage<X, R>,
+      static_cast<std::size_t>(detail::default_batch_lane_count<X>()),
+      static_cast<std::size_t>(detail::default_batch_unroll)>(
+      algorithm, p,
+      {.real = real,
+       .imag = imag,
+       .out_real = out_real,
+       .out_imag = out_imag});
+}
+
+template <typename Algorithm, typename P, typename X, typename R>
+  requires requires(Algorithm algorithm, P const &p, std::span<X const> real,
+                    std::span<X const> imag, std::span<R> out_real,
+                    std::span<R> out_imag) {
+    evaluate(algorithm, p, real, imag, out_real, out_imag);
+  }
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+tag_invoke(evaluate_t, Algorithm algorithm, P const &p,
+           split_complex_input_t<X> input, split_complex_output_t<R> output)
+    -> complex_split_span<R> {
+  return evaluate(algorithm, p, input.real, input.imag, output.real,
+                  output.imag);
+}
+
+namespace detail {
+template <target::profile Profile, typename P, typename X, typename R>
+concept selectable_complex_split_batch_output =
+    selectable_univariate_subject<P> && std::floating_point<X> &&
+    std::floating_point<R> && selectable_batch_argument<P, split_complex<X>> &&
+    (selectable_batch_choice_available<Profile, P, split_complex<X>>()) &&
+    requires(P const &p, split_complex<X> const &z) {
+      requires split_complex_like<decltype(evaluate(
+          typename selected_batch_t_for<Profile, P,
+                                        split_complex<X>>::algorithm_type{},
+          p, z))>;
+      {
+        evaluate(
+            typename selected_batch_t_for<Profile, P,
+                                          split_complex<X>>::algorithm_type{},
+            p, z)
+            .real
+      } -> std::convertible_to<R>;
+      {
+        evaluate(
+            typename selected_batch_t_for<Profile, P,
+                                          split_complex<X>>::algorithm_type{},
+            p, z)
+            .imag
+      } -> std::convertible_to<R>;
+    };
+} // namespace detail
+
+template <target::profile Profile, typename P, typename X, typename R>
+  requires detail::selectable_complex_split_batch_output<Profile, P, X, R>
+[[nodiscard]] POLYGNITION_DETAIL_ALWAYS_INLINE constexpr auto
+tag_invoke(evaluate_t, algorithm::tuned_t<Profile>, P const &p,
+           std::span<X const> real, std::span<X const> imag,
+           std::span<R> out_real, std::span<R> out_imag)
+    -> complex_split_span<R> {
+  using split_x = split_complex<X>;
+  using plan = detail::selected_batch_t_for<Profile, P, split_x>;
+  return detail::evaluate_batch_with_transport<
+      typename plan::algorithm_type, P,
+      detail::split_complex_soa_batch_storage<X, R>,
+      static_cast<std::size_t>(plan::lanes),
+      static_cast<std::size_t>(plan::unroll)>(
+      typename plan::algorithm_type{}, p,
+      {.real = real, .imag = imag, .out_real = out_real, .out_imag = out_imag});
+}
+
 template <target::profile Profile, typename P, typename Var,
           typename... Remaining>
   requires(sizeof...(Remaining) > 0) &&

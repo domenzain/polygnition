@@ -189,4 +189,23 @@ int main() {
     static_assert(eve_error > 0.0);
   };
 
+  ut::test("readme_split_complex_soa") = [] {
+    constexpr auto b = poly::literal<0.206572083826147, 0.413144167652294,
+                                     0.206572083826147>();
+    auto wr = std::array<double, 1024>{};
+    auto wi = std::array<double, 1024>{};
+    auto hr = std::array<double, 1024>{};
+    auto hi = std::array<double, 1024>{};
+
+    auto const produced = poly::evaluate(
+        poly::knuth, b, poly::split_complex_input(wr, wi),
+        poly::split_complex_output(hr, hi));
+
+    ut::expect(produced.real.size() == wr.size());
+    ut::expect(produced.imag.size() == wi.size());
+    auto const expected =
+        poly::evaluate(poly::knuth, b, std::complex<double>{wr[0], wi[0]});
+    ut::expect(ut::approx(hr[0], expected.real(), 1e-12));
+    ut::expect(ut::approx(hi[0], expected.imag(), 1e-12));
+  };
 }

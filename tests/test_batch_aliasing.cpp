@@ -56,4 +56,43 @@ int main() {
     check_contiguous<complex>(poly::knuth);
   };
 
+  ut::test("split_batches_validate_each_input_and_output_channel") = [] {
+    auto real = std::array<double, 18>{};
+    auto imag = std::array<double, 18>{};
+    auto out = std::array<double, 18>{};
+    for (std::size_t i = 0; i < real.size(); ++i) {
+      real[i] = static_cast<double>(i) / 64.0;
+      imag[i] = 0.125;
+    }
+    auto const before_real = real;
+    auto const before_imag = imag;
+    auto const input = poly::split_complex_input(real, imag);
+    ut::expect(rejects_overlap([&] {
+      (void)poly::evaluate(poly::horner, p, input,
+                           poly::split_complex_output(imag, real));
+    }));
+    ut::expect(rejects_overlap([&] {
+      (void)poly::evaluate(poly::knuth, p, input,
+                           poly::split_complex_output(out, out));
+    }));
+    auto input_real = std::span<double const>{real.data(), 17};
+    auto input_imag = std::span<double const>{imag.data(), 17};
+    auto output_real = std::span<double>{real.data() + 1, 17};
+    auto output_imag = std::span<double>{out.data(), 17};
+    ut::expect(rejects_overlap([&] {
+      (void)poly::evaluate(
+          poly::horner, p, poly::split_complex_input(input_real, input_imag),
+          poly::split_complex_output(output_real, output_imag));
+    }));
+    ut::expect(real == before_real && imag == before_imag);
+    ut::expect(out == std::array<double, 18>{});
+
+    (void)poly::evaluate(poly::knuth, p, input,
+                         poly::split_complex_output(real, imag));
+    for (std::size_t i = 0; i < real.size(); ++i) {
+      auto const reference = poly::evaluate(
+          poly::knuth, p, complex{before_real[i], before_imag[i]});
+      ut::expect(std::abs(complex{real[i], imag[i]} - reference) < 1e-14);
+    }
+  };
 }

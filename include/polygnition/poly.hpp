@@ -70,6 +70,7 @@ template <typename T>
 using polynomial_subject_traits_t = polynomial_subject_traits<std::remove_cvref_t<T>>;
 
 template <typename Return> struct coefficient_lift_traits { static constexpr bool custom = false; };
+
 namespace detail {
 template <typename Coeff, typename Var, typename = void>
 struct coefficient_embedding_impl;
@@ -84,7 +85,9 @@ struct coefficient_embedding_traits
 
 template <typename Algorithm>
 struct evaluation_scheme : detail::evaluation_scheme_impl<std::remove_cvref_t<Algorithm>> {};
+
 template <typename Like, typename Scalar> struct rebind_value_storage_like { using type = Scalar; };
+
 namespace detail {
 [[nodiscard]] constexpr auto coefficient_storage_index(
     int polynomial_degree, int coefficient_degree) noexcept -> std::size_t {
@@ -484,6 +487,7 @@ template <polynomial_t P>
 [[nodiscard]] consteval auto representable_degree(int degree) -> int {
   return degree < 0 ? 0 : degree;
 }
+
 template <typename P>
 [[nodiscard]] consteval auto motzkin_polynomial_is_preprocessable() -> bool {
   using polynomial_type = std::remove_cvref_t<P>;
@@ -514,6 +518,7 @@ concept algorithm_selector = requires {
 
 template <typename T>
 concept executable_algorithm = !algorithm_selector<T>;
+
 template <typename> struct is_lanes : std::false_type {};
 template <typename T, std::size_t W>
 struct is_lanes<lanes<T, W>> : std::true_type {};
@@ -877,6 +882,7 @@ struct subject_eval_result {};
 
 template <typename P, typename Var>
 using eval_result_t = typename subject_eval_result<P, Var>::type;
+
 template <typename Selector, typename Coeff, typename... Remaining>
   requires requires(Selector const &selector, Coeff const &coeff,
                    Remaining const &...remaining) {
@@ -930,10 +936,12 @@ concept supports_selected_multivariate_evaluation =
 
 using configured_coefficient_selector =
     algorithm::tuned_t<target::configured>;
+
 template <typename P, typename Var, typename... Remaining>
 concept supports_multivariate_evaluation =
     supports_selected_multivariate_evaluation<
         configured_coefficient_selector, P, Var, Remaining...>;
+
 template <typename Selector, typename P, typename Var,
           typename... Remaining>
 concept selectable_evaluation_shape_for =
@@ -946,9 +954,11 @@ template <typename P, typename Var, typename... Remaining>
 concept selectable_evaluation_shape =
     selectable_evaluation_shape_for<configured_coefficient_selector, P, Var,
                                     Remaining...>;
+
 template <typename P, typename Var>
 concept horner_evaluable_at = coefficient_polynomial_subject<P> &&
                               requires { typename eval_result_t<P, Var>; };
+
 template <int Degree, typename P>
   requires coefficient_polynomial_subject<P>
 [[nodiscard]] constexpr auto coefficient_by_degree(P const &p) noexcept
@@ -959,6 +969,7 @@ template <int Degree, typename P>
                 "coefficient degree exceeds polynomial degree");
   return p.coeff(Degree);
 }
+
 template <typename T>
 concept complex_lattice_value = complex<T> || split_complex_like<T>;
 
@@ -1651,6 +1662,7 @@ knuth_split_components(P const &p, Component const &x, Component const &y)
     return knuth_split_components_unchecked<P, Component, UnitNorm>(p, x, y);
   }
 }
+
 template <int Degree, typename P>
 [[nodiscard]] constexpr auto coefficient_by_degree_or_zero(P const &p) noexcept
     -> polynomial_coefficient_t<P> {
@@ -1837,7 +1849,9 @@ evaluate_dorn_as(P const &p, Var const &x) {
       return dorn_sum<0, K, Return>(p, variable, variable_power<K>(variable));
   }
 }
+} // namespace detail
 
+namespace detail {
 // Estrin's tree, TAOCP vol. 2, §4.6.4 (p. 488). Pair adjacent blocks and
 // square the argument at each level. Only the reduced blocks materialize.
 // Tuples retain each block's actual degree when composition makes them differ.
@@ -1879,6 +1893,9 @@ template <typename Return, typename P, typename Var>
       recurrence_variable<Return>(x));
 }
 
+} // namespace detail
+
+namespace detail {
 template <typename P, typename... Bounds>
 using error_bound_value_t =
     bound_scalar_join_t<polynomial_coefficient_t<P>, Bounds...>;

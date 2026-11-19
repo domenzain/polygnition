@@ -215,6 +215,44 @@ stays straight-line FMA code with no runtime preprocessing. Its error bound is
 computed on the preprocessed quadratic-chain representation, so it stays useful
 even when the source coefficients are no longer in hand.
 
+Selection is data-driven but split by kind. `selection_key` includes value
+categories, storage, intent, degree, element widths, SIMD lane count, and
+coefficient shape; semantic rows handle algebraic facts such as Motzkin-safe
+static quartics and real coefficients at complex points before measured profile
+rows choose among performance candidates. Explicit algorithm calls are open via
+`tag_invoke`; `automatic`/`tuned` intentionally choose only built-in measured
+strategies. `include/polygnition/detail/profile_tuning.inc` is the sole
+checked-in tuning data.
+
+Automatic dispatch is inspectable without reaching into implementation detail:
+`poly::selected_algorithm_t<P, X>` names the default point-evaluation strategy
+(latency for scalar shapes, throughput for packed value shapes), and
+`poly::selected_algorithm_t_for<Profile, P, X>` includes an explicit target
+profile.
+For same-type contiguous batch evaluation, `poly::selected_batch_t<P, X>` and
+`poly::selected_batch_t_for<Profile, P, X>` additionally expose
+`algorithm_type`, `argument_type`, `target_profile`, `lanes`, and `unroll`;
+AoS complex and custom scalar batches report scalar lanes, while split-complex
+batches can report packed lanes.
+
+The built-in target profiles are in `polygnition/target.hpp`:
+
+| `POLYGNITION_TARGET_PROFILE` | Profile |
+| ---: | --- |
+| `0` | generic / generic x86-64 FMA |
+| `1` | Intel Coffee Lake |
+| `2` | Intel Ice Lake AVX-512 |
+| `3` | AMD Zen 3 |
+| `4` | AMD Zen 2 |
+| `5` | generic Arm64 |
+
+Example:
+
+```sh
+c++ -std=c++23 -O3 -march=native -DPOLYGNITION_TARGET_PROFILE=3 \
+  -I include app.cpp
+```
+
 ## C++23 implementation notes
 
 Static literals carry their coefficients in the type. At compile time, scalar
@@ -233,6 +271,63 @@ arrays, and mixed operands; they preserve the computed storage degree until
 static degree and every stored coefficient are part of the representation and
 comparison. Use `poly::same_polynomial(a, b)` when extra stored leading zeros
 should be ignored.
+
+Batch evaluation accepts either raw `std::span` buffers or descriptor objects:
+`poly::batch_input(xs)`, `poly::batch_output(out)`,
+`poly::split_complex_input(real, imag)`, and
+`poly::split_complex_output(out_real, out_imag)`. Descriptors are the range
+sugar for sized contiguous ranges; output ranges must be lvalues. Prepared
+evaluators use the same call operator for scalar and descriptor batch
+evaluation: `evaluator(x)` and `evaluator(poly::batch_input(xs),
+poly::batch_output(out))`. `xs.size() == out.size()` is a precondition enforced
+by the library; mismatches throw `std::invalid_argument` rather than silently
+truncating. The generic adapter is constrained on scalar evaluability, so
+explicit strategies, preprocessed strategy objects, tuned selectors, and
+user-defined strategy tags all get a batch path without per-strategy
+boilerplate.
+
+A custom packed result can supply `store(dst)` for contiguous output. It must
+write one value per input lane. A static constexpr `size()` lets the adapter
+check that extent before dispatch. A known width mismatch uses per-point
+evaluation. A store with no compile-time extent carries the same write-count
+requirement. When each point already produces a vector of coefficients, the
+adapter writes that entire result to one output element.
+
+Input and output ranges must be disjoint or exactly in place. For split-complex
+batches, the output channels must also be disjoint; each output may overlap
+only its matching input, exactly. Runtime calls reject other overlaps with
+`std::invalid_argument` before writing any output. These storage preconditions
+also apply during constant evaluation.
+
+For floating-point spans the implementation blocks through the owned
+`lanes<T, W>` type and an unroll factor selected by the throughput table. The
+table is keyed by element width, lane count, degree, coefficient shape, and
+target profile, and every row is checked against the actual lane value type
+before it can be selected. If no tuned batch row applies, automatic batch
+evaluation falls back to the validated scalar strategy with the default lane
+width for the element type.
+
+`lanes<T, W>` uses compiler vector storage only when the current translation
+unit's ISA macros make that width native. Automatic batch selection also clamps
+tuned lane counts to that native width, so `POLYGNITION_TARGET_PROFILE=2` can
+select Ice Lake strategy rows without silently asking a non-AVX-512 translation
+unit to execute 512-bit batches through array-backed lanes.
+
+For real-coefficient filter sweeps at split complex points, explicit strategies
+that accept `split_complex<T>` also have a structure-of-arrays batch entry point:
+
+```cpp
+constexpr auto b = poly::literal<0.206572083826147,
+                                 0.413144167652294,
+                                 0.206572083826147>();
+auto wr = std::array<double, 1024>{};
+auto wi = std::array<double, 1024>{};
+auto hr = std::array<double, 1024>{};
+auto hi = std::array<double, 1024>{};
+poly::evaluate(poly::knuth, b,
+               poly::split_complex_input(wr, wi),
+               poly::split_complex_output(hr, hi));
+```
 
 Dense polynomials store `[cₙ, …, c₀]`; indexing/ranges use storage order, while
 `coeff<D>()` and `coeff(int)` use degree order. `poly::effective_degree(p)`

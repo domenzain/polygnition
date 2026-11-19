@@ -163,6 +163,10 @@ def check(args, build_dir: Path):
         assembly, "polygnition_codegen_batch_preprocessed_motzkin")
     batch_knuth_complex_aos_degree12 = function_body(
         assembly, "polygnition_codegen_batch_knuth_complex_aos_degree12")
+    batch_knuth_split_degree12 = function_body(
+        assembly, "polygnition_codegen_batch_knuth_split_degree12")
+    batch_horner_split_degree12 = function_body(
+        assembly, "polygnition_codegen_batch_horner_split_degree12")
 
     reject(r"\b(v?divs[sd]|divs[sd]|call)\b", static_motzkin,
            "static Motzkin coefficients regressed to runtime preprocessing")
@@ -241,6 +245,14 @@ def check(args, build_dir: Path):
             "complex AoS Knuth batch should use packed AoS loads/stores, not scalar moves only")
     reject(r"\bcall\b", loop_bodies(batch_knuth_complex_aos_degree12),
            "complex AoS Knuth batch evaluation should inline the auto-vectorized loop body")
+    require(r"\bvfmadd\w*pd\b.*[xyz]mm", batch_knuth_split_degree12,
+            "split real/imag Knuth batch evaluation should lower to packed FMA instructions")
+    reject(r"\bcall\b", loop_bodies(batch_knuth_split_degree12),
+           "split real/imag Knuth batch evaluation should inline the vectorized loop body")
+    require(r"\bvfmadd\w*pd\b.*[xyz]mm", batch_horner_split_degree12,
+            "split real/imag Horner batch evaluation should lower to packed FMA instructions")
+    reject(r"\bcall\b", loop_bodies(batch_horner_split_degree12),
+           "split real/imag Horner batch evaluation should inline the vectorized loop body")
 
 
 def main():

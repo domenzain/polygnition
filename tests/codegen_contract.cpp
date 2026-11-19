@@ -197,6 +197,32 @@ polygnition_codegen_batch_knuth_complex_aos_degree12(
                        std::span<std::complex<double>>{out, n});
 }
 
+extern "C" [[gnu::noinline, gnu::used]] void
+polygnition_codegen_batch_knuth_split_degree12(double const *real,
+                                               double const *imag,
+                                               double *out_real,
+                                               double *out_imag,
+                                               std::size_t n) {
+  constexpr auto p = make_literal<12>();
+  (void)poly::evaluate(poly::knuth, p, std::span<double const>{real, n},
+                       std::span<double const>{imag, n},
+                       std::span<double>{out_real, n},
+                       std::span<double>{out_imag, n});
+}
+
+extern "C" [[gnu::noinline, gnu::used]] void
+polygnition_codegen_batch_horner_split_degree12(double const *real,
+                                                double const *imag,
+                                                double *out_real,
+                                                double *out_imag,
+                                                std::size_t n) {
+  constexpr auto p = make_literal<12>();
+  (void)poly::evaluate(poly::horner, p, std::span<double const>{real, n},
+                       std::span<double const>{imag, n},
+                       std::span<double>{out_real, n},
+                       std::span<double>{out_imag, n});
+}
+
 int main() {
   double const coeffs[5]{2.0, -5.0, 7.0, -11.0, 13.0};
   double const xs[6]{-1.25, -0.5, 0.0, 0.25, 0.875, 1.5};
@@ -208,6 +234,10 @@ int main() {
   double knuth_eve_out[17]{};
   double split_real[17]{};
   double split_imag[17]{};
+  double split_out_real[17]{};
+  double split_out_imag[17]{};
+  double horner_split_out_real[17]{};
+  double horner_split_out_imag[17]{};
   std::complex<double> complex_aos[17]{};
   std::complex<double> complex_aos_out[17]{};
   double complex_coeff_out[2]{};
@@ -229,6 +259,10 @@ int main() {
   }
   polygnition_codegen_batch_knuth_complex_aos_degree12(
       complex_aos, complex_aos_out, 17);
+  polygnition_codegen_batch_knuth_split_degree12(
+      split_real, split_imag, split_out_real, split_out_imag, 17);
+  polygnition_codegen_batch_horner_split_degree12(
+      split_real, split_imag, horner_split_out_real, horner_split_out_imag, 17);
   for (auto i = std::size_t{}; i < 17; ++i) {
     auto const expected =
         poly::evaluate(poly::horner, make_literal<20>(), batch_xs[i]);
@@ -261,6 +295,19 @@ int main() {
         !close_relative(complex_aos_out[i].imag(), split_expected.imag(),
                         1e-12)) {
       return 18;
+    }
+    if (!close_relative(split_out_real[i], split_expected.real(), 1e-12) ||
+        !close_relative(split_out_imag[i], split_expected.imag(), 1e-12)) {
+      return 12;
+    }
+    auto const horner_split_expected = poly::evaluate(
+        poly::horner, make_literal<12>(),
+        polygnition::split_complex<double>{split_real[i], split_imag[i]});
+    if (!close_relative(horner_split_out_real[i], horner_split_expected.real,
+                        1e-12) ||
+        !close_relative(horner_split_out_imag[i], horner_split_expected.imag,
+                        1e-12)) {
+      return 17;
     }
   }
   auto const complex_coeff_expected = poly::evaluate(

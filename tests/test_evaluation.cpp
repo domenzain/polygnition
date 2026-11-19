@@ -280,6 +280,34 @@ concept can_batch_evaluate_span_to =
                      std::forward<Out>(out));
     };
 
+template <typename OutReal, typename OutImag>
+concept can_split_batch_evaluate_to =
+    requires(batch_contract_poly p, batch_input const real,
+             batch_input const imag, OutReal &&out_real, OutImag &&out_imag) {
+      poly::evaluate(poly::automatic, p, real, imag,
+                     std::forward<OutReal>(out_real),
+                     std::forward<OutImag>(out_imag));
+    };
+
+template <typename Algorithm, typename OutReal, typename OutImag>
+concept can_explicit_split_batch_evaluate_to =
+    requires(Algorithm algorithm, batch_contract_poly p, batch_input const real,
+             batch_input const imag, OutReal &&out_real, OutImag &&out_imag) {
+      poly::evaluate(algorithm, p, real, imag, std::forward<OutReal>(out_real),
+                     std::forward<OutImag>(out_imag));
+    };
+
+template <typename OutReal, typename OutImag>
+concept can_split_batch_evaluate_span_to =
+    requires(batch_contract_poly p, batch_input const real,
+             batch_input const imag, OutReal &&out_real, OutImag &&out_imag) {
+      poly::evaluate(poly::automatic, p,
+                     std::span<double const>{real.data(), real.size()},
+                     std::span<double const>{imag.data(), imag.size()},
+                     std::forward<OutReal>(out_real),
+                     std::forward<OutImag>(out_imag));
+    };
+
 template <typename Out>
 concept can_descriptor_batch_evaluate_to =
     requires(batch_contract_poly p, batch_input const xs, Out &&out) {
@@ -294,6 +322,25 @@ concept can_descriptor_batch_evaluate_span_to =
                      poly::batch_input(
                          std::span<double const>{xs.data(), xs.size()}),
                      poly::batch_output(std::forward<Out>(out)));
+    };
+
+template <typename OutReal, typename OutImag>
+concept can_descriptor_split_batch_evaluate_to =
+    requires(batch_contract_poly p, batch_input const real,
+             batch_input const imag, OutReal &&out_real, OutImag &&out_imag) {
+      poly::evaluate(poly::automatic, p,
+                     poly::split_complex_input(real, imag),
+                     poly::split_complex_output(std::forward<OutReal>(out_real),
+                                                std::forward<OutImag>(out_imag)));
+    };
+
+template <typename Algorithm, typename OutReal, typename OutImag>
+concept can_explicit_descriptor_split_batch_evaluate_to =
+    requires(Algorithm algorithm, batch_contract_poly p, batch_input const real,
+             batch_input const imag, OutReal &&out_real, OutImag &&out_imag) {
+      poly::evaluate(algorithm, p, poly::split_complex_input(real, imag),
+                     poly::split_complex_output(std::forward<OutReal>(out_real),
+                                                std::forward<OutImag>(out_imag)));
     };
 
 template <typename X>
@@ -311,6 +358,22 @@ template <typename Preprocessed, typename X,
 concept can_call_preprocessed_with_profile = requires(Preprocessed pre, X x) {
   pre.template operator()<Profile>(x);
 };
+
+[[nodiscard]] consteval auto split_complex_soa_lane_round_trips() -> bool {
+  using lane_t = polygnition::lanes<double, 3>;
+  using split_lane_t = polygnition::split_complex<lane_t>;
+  auto const real = std::array{1.0, -2.0, 3.5};
+  auto const imag = std::array{-0.25, 0.75, 4.0};
+  auto out_real = std::array<double, real.size()>{};
+  auto out_imag = std::array<double, imag.size()>{};
+
+  auto const packed = polygnition::detail::load_split_complex_soa<lane_t>(
+      real.data(), imag.data());
+  polygnition::detail::store_split_complex_soa(packed, out_real.data(),
+                                               out_imag.data());
+
+  return out_real == real && out_imag == imag;
+}
 
 struct unsupported_preprocessed_argument {};
 struct fma_only_value {
@@ -396,6 +459,28 @@ static_assert(!can_batch_evaluate_to<batch_output>);
 static_assert(can_descriptor_batch_evaluate_to<batch_output &>);
 static_assert(can_descriptor_batch_evaluate_span_to<std::span<double>>);
 static_assert(!can_descriptor_batch_evaluate_to<batch_output>);
+static_assert(!can_split_batch_evaluate_to<batch_output &, batch_output &>);
+static_assert(
+    can_split_batch_evaluate_span_to<std::span<double>, std::span<double>>);
+static_assert(can_descriptor_split_batch_evaluate_to<batch_output &,
+                                                     batch_output &>);
+static_assert(split_complex_soa_lane_round_trips());
+static_assert(!can_split_batch_evaluate_to<batch_output, batch_output &>);
+static_assert(!can_split_batch_evaluate_to<batch_output &, batch_output>);
+static_assert(!can_descriptor_split_batch_evaluate_to<batch_output,
+                                                      batch_output &>);
+static_assert(!can_descriptor_split_batch_evaluate_to<batch_output &,
+                                                      batch_output>);
+static_assert(!can_explicit_split_batch_evaluate_to<
+              poly::algorithm::horner_t, batch_output &, batch_output &>);
+static_assert(!can_explicit_split_batch_evaluate_to<
+              poly::algorithm::knuth_t, batch_output &, batch_output &>);
+static_assert(can_explicit_descriptor_split_batch_evaluate_to<
+              poly::algorithm::horner_t, batch_output &, batch_output &>);
+static_assert(can_explicit_descriptor_split_batch_evaluate_to<
+              poly::algorithm::knuth_t, batch_output &, batch_output &>);
+static_assert(!can_explicit_split_batch_evaluate_to<
+              poly::algorithm::horner_t, batch_output, batch_output &>);
 static_assert(!can_scalar_only_evaluate_with<polygnition::lanes<double, 4>>);
 static_assert(can_call_preprocessed<poly::motzkin_preprocessed_t<double>,
                                     double>);
@@ -807,6 +892,13 @@ int main() {
                          poly::batch_input(xs), poly::batch_output(ys));
     ut::expect(std::ranges::all_of(ys, [](auto y) { return y == 7.; }));
 
+    std::array<double, 17> real{}, imag{};
+    (void)poly::evaluate(polygnition::test::constant_strategy{}, p,
+                         poly::split_complex_input(xs, xs),
+                         poly::split_complex_output(real, imag));
+    ut::expect(std::ranges::all_of(real, [](auto y) { return y == 7.; }));
+    ut::expect(std::ranges::all_of(imag, [](auto y) { return y == -3.; }));
+
     std::array<std::complex<double>, 17> complex_outputs{};
     (void)poly::evaluate(poly::horner, p, poly::batch_input(xs),
                          poly::batch_output(complex_outputs));
@@ -838,6 +930,16 @@ int main() {
     check_extent.template operator()<runtime>();
     check_extent.template operator()<narrow>();
 
+    std::array<double, 17> imag{};
+    packs = 0;
+    (void)poly::evaluate(polygnition::test::output_pack_strategy<>{&packs}, p,
+                         poly::split_complex_input(xs, xs),
+                         poly::split_complex_output(ys, imag));
+    ut::expect(packs == (width > 1 ? xs.size() / width : 0));
+    for (std::size_t i = 0; i < xs.size(); ++i) {
+      ut::expect(ys[i] == 2.0 * xs[i] + 1.0);
+      ut::expect(imag[i] == 2.0 * xs[i]);
+    }
   };
 
   ut::test("batch preserves every coefficient lane at every point") = [] {
@@ -992,6 +1094,100 @@ int main() {
     }
   };
 
+  ut::test("batch_knuth_split_complex_soa") = [] {
+    constexpr auto p = poly::literal<1.0, -2.0, 3.0, -4.0, 5.0>();
+    auto const real = std::array{1.0, 0.5, -0.125, 0.75, -0.5};
+    auto const imag = std::array{0.0, -0.25, 0.75, 0.125, -0.875};
+    auto out_real = std::array<double, real.size()>{};
+    auto out_imag = std::array<double, real.size()>{};
+
+    auto const produced = poly::evaluate(
+        poly::knuth, p, poly::split_complex_input(real, imag),
+        poly::split_complex_output(out_real, out_imag));
+
+    ut::expect(produced.real.size() == real.size());
+    ut::expect(produced.imag.size() == imag.size());
+    for (auto i = std::size_t{}; i < real.size(); ++i) {
+      auto const z = std::complex<double>{real[i], imag[i]};
+      auto const expected = poly::evaluate(poly::knuth, p, z);
+      ut::expect(ut::approx(out_real[i], expected.real(), 1e-12));
+      ut::expect(ut::approx(out_imag[i], expected.imag(), 1e-12));
+    }
+  };
+
+  ut::test("batch_horner_split_complex_soa") = [] {
+    constexpr auto p = poly::literal<1.0, -2.0, 3.0, -4.0, 5.0>();
+    auto const real = std::array{1.0, 0.5, -0.125, 0.75, -0.5};
+    auto const imag = std::array{0.0, -0.25, 0.75, 0.125, -0.875};
+    auto out_real = std::array<double, real.size()>{};
+    auto out_imag = std::array<double, real.size()>{};
+
+    auto const produced = poly::evaluate(
+        poly::horner, p, poly::split_complex_input(real, imag),
+        poly::split_complex_output(out_real, out_imag));
+
+    ut::expect(produced.real.size() == real.size());
+    ut::expect(produced.imag.size() == imag.size());
+    for (auto i = std::size_t{}; i < real.size(); ++i) {
+      auto const z = polygnition::split_complex<double>{real[i], imag[i]};
+      auto const expected = poly::evaluate(poly::horner, p, z);
+      ut::expect(ut::approx(out_real[i], expected.real, 1e-12));
+      ut::expect(ut::approx(out_imag[i], expected.imag, 1e-12));
+    }
+  };
+
+  ut::test("batch_automatic_split_complex_soa") = [] {
+    constexpr auto p = poly::literal<1.0, -2.0, 3.0, -4.0, 5.0>();
+    auto const real = std::array{1.0, 0.5, -0.125, 0.75, -0.5, 0.25, -0.75};
+    auto const imag = std::array{0.0, -0.25, 0.75, 0.125, -0.875, 0.5, 0.375};
+    auto out_real = std::array<double, real.size()>{};
+    auto out_imag = std::array<double, real.size()>{};
+
+    auto const produced = poly::evaluate(
+        poly::automatic, p, poly::split_complex_input(real, imag),
+        poly::split_complex_output(out_real, out_imag));
+
+    ut::expect(produced.real.size() == real.size());
+    ut::expect(produced.imag.size() == imag.size());
+    for (auto i = std::size_t{}; i < real.size(); ++i) {
+      auto const z = std::complex<double>{real[i], imag[i]};
+      auto const expected = poly::evaluate(poly::knuth, p, z);
+      ut::expect(ut::approx(out_real[i], expected.real(), 1e-12));
+      ut::expect(ut::approx(out_imag[i], expected.imag(), 1e-12));
+    }
+  };
+
+  ut::test("split_complex_descriptors_match_raw_spans") = [] {
+    constexpr auto p = poly::literal<1.0, -2.0, 3.0, -4.0, 5.0>();
+    auto const real = std::array{1.0, 0.5, -0.125, 0.75, -0.5, 0.25, -0.75};
+    auto const imag = std::array{0.0, -0.25, 0.75, 0.125, -0.875, 0.5, 0.375};
+    auto descriptor_real = std::array<double, real.size()>{};
+    auto descriptor_imag = std::array<double, real.size()>{};
+    auto span_real = std::array<double, real.size()>{};
+    auto span_imag = std::array<double, real.size()>{};
+
+    auto const descriptor_result = poly::evaluate(
+        poly::automatic, p, poly::split_complex_input(real, imag),
+        poly::split_complex_output(descriptor_real, descriptor_imag));
+    auto const span_result = poly::evaluate(
+        poly::automatic, p, std::span<double const>{real},
+        std::span<double const>{imag}, std::span<double>{span_real},
+        std::span<double>{span_imag});
+
+    auto const empty = poly::evaluate(
+        poly::automatic, p, std::span<double const>{}, std::span<double const>{},
+        std::span<double>{}, std::span<double>{});
+    ut::expect(empty.real.empty() && empty.imag.empty());
+    ut::expect(descriptor_result.real.size() == real.size());
+    ut::expect(descriptor_result.imag.size() == imag.size());
+    ut::expect(span_result.real.size() == real.size());
+    ut::expect(span_result.imag.size() == imag.size());
+    for (auto i = std::size_t{}; i < real.size(); ++i) {
+      ut::expect(ut::approx(descriptor_real[i], span_real[i], 1e-12));
+      ut::expect(ut::approx(descriptor_imag[i], span_imag[i], 1e-12));
+    }
+  };
+
   ut::test("batch_horner_split_complex_aos") = [] {
     using z_t = polygnition::split_complex<double>;
     constexpr auto p = poly::literal<1.0, -2.0, 3.0, -4.0, 5.0>();
@@ -1010,6 +1206,60 @@ int main() {
       ut::expect(ut::approx(out[i].real, expected.real, 1e-12));
       ut::expect(ut::approx(out[i].imag, expected.imag, 1e-12));
     }
+  };
+
+  ut::test("batch_automatic_split_complex_scalar_fallback_promotes_result") = [] {
+    constexpr auto p = poly::literal<1.0, -100000000.0, 100000000.0, 0.0, 0.0>();
+    auto const real = std::array{1.0F, 0.5F, -0.125F, 0.75F};
+    auto const imag = std::array{0.0F, -0.25F, 0.75F, 0.125F};
+    auto out_real = std::array<float, real.size()>{};
+    auto out_imag = std::array<float, real.size()>{};
+
+    auto const produced = poly::evaluate(
+        poly::automatic, p, poly::split_complex_input(real, imag),
+        poly::split_complex_output(out_real, out_imag));
+
+    ut::expect(produced.real.size() == real.size());
+    ut::expect(produced.imag.size() == imag.size());
+    for (auto i = std::size_t{}; i < real.size(); ++i) {
+      auto const expected = poly::evaluate(
+          poly::horner, p, polygnition::split_complex<float>{real[i], imag[i]});
+      ut::expect(ut::approx(out_real[i], static_cast<float>(expected.real),
+                            1e-5F));
+      ut::expect(ut::approx(out_imag[i], static_cast<float>(expected.imag),
+                            1e-5F));
+    }
+  };
+
+  ut::test("split_complex_batch_size_mismatch_is_an_error") = [] {
+    constexpr auto p = poly::literal<1.0, -2.0, 3.0, -4.0, 5.0>();
+    auto const real = std::array{1.0, 0.5, -0.125};
+    auto const short_imag = std::array{0.0, -0.25};
+    auto const imag = std::array{0.0, -0.25, 0.75};
+    auto out_real = std::array<double, real.size()>{};
+    auto out_imag = std::array<double, real.size()>{};
+    auto short_out = std::array<double, short_imag.size()>{};
+    auto input_threw = false;
+    auto output_threw = false;
+
+    try {
+      (void)poly::evaluate(
+          poly::knuth, p, poly::split_complex_input(real, short_imag),
+          poly::split_complex_output(out_real, out_imag));
+    } catch (std::invalid_argument const &) {
+      input_threw = true;
+    }
+    try {
+      (void)poly::evaluate(poly::automatic, p, std::span<double const>{real},
+                           std::span<double const>{imag},
+                           std::span<double>{out_real},
+                           std::span<double>{short_out});
+    } catch (std::invalid_argument const &) {
+      output_threw = true;
+    }
+
+    ut::expect(input_threw);
+    ut::expect(output_threw);
   };
 
   ut::test("batch_preprocessed_motzkin_and_user_strategy") = [] {
