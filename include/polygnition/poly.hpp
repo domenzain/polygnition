@@ -1507,6 +1507,41 @@ template <typename Return, typename P, typename Var>
       recurrence_variable<Return>(x));
 }
 
+template <typename P, typename... Bounds>
+using error_bound_value_t =
+    bound_scalar_join_t<polynomial_coefficient_t<P>, Bounds...>;
+
+template <typename Bound, typename P, typename... Bounds>
+[[nodiscard]] constexpr auto polynomial_value_bound(P const &p,
+                                                    Bounds const &...bounds)
+    -> Bound;
+
+template <typename Bound, typename Coeff, typename... Bounds>
+[[nodiscard]] constexpr auto coefficient_value_bound(
+    Coeff const &coeff, Bounds const &...bounds) -> Bound {
+  if constexpr (sizeof...(Bounds) == 0) {
+    return magnitude_bound<Bound>(coeff);
+  } else {
+    return polynomial_value_bound<Bound>(coeff, bounds...);
+  }
+}
+
+template <typename Bound, typename P, typename X, typename... Remaining>
+  requires coefficient_polynomial_subject<P>
+[[nodiscard]] constexpr auto polynomial_value_bound(
+    P const &p, X const &xmax, Remaining const &...remaining) -> Bound {
+  auto const ax = magnitude_bound<Bound>(xmax);
+  return coefficient_horner_fold(
+      p,
+      [&](auto const &leading) {
+        return coefficient_value_bound<Bound>(leading, remaining...);
+      },
+      [&](Bound sum, auto const &coeff) {
+        return (sum * ax) +
+               coefficient_value_bound<Bound>(coeff, remaining...);
+      });
+}
+
 template <typename Bound, typename Roundoff>
 [[nodiscard]] constexpr auto gamma(std::size_t ops) -> Bound {
   using roundoff_t = std::remove_cvref_t<Roundoff>;
@@ -1516,6 +1551,13 @@ template <typename Bound, typename Roundoff>
   return scaled < Bound{1}
              ? scaled / (Bound{1} - scaled)
              : std::numeric_limits<Bound>::infinity();
+}
+
+template <typename Bound, typename Roundoff>
+[[nodiscard]] constexpr auto unit_roundoff() -> Bound {
+  using roundoff_t = std::remove_cvref_t<Roundoff>;
+  return static_cast<Bound>(std::numeric_limits<roundoff_t>::epsilon()) /
+         Bound{2};
 }
 
 template <typename From, typename To>
@@ -1687,6 +1729,24 @@ template <typename ScalarTrace, scalar_radius_domain_value X>
 [[nodiscard]] constexpr auto complex_radius_trace_argument(X const &xmax) {
   auto const radius = trace_envelope<ScalarTrace>(xmax);
   return split_complex<ScalarTrace>{radius, radius};
+}
+
+template <int Degree, typename Return, typename Coefficient, typename Bound,
+          typename Roundoff, typename X>
+  requires(Degree >= 0)
+[[nodiscard]] constexpr auto outer_horner_rounding_ops(X const &xmax)
+    -> std::size_t {
+  using scalar_trace_t = roundoff_trace<Bound, Roundoff>;
+  using trace_compute_t = trace_envelope_t<Return, scalar_trace_t>;
+  using trace_coefficient_t = trace_envelope_t<Coefficient, scalar_trace_t>;
+  auto const argument = trace_envelope<scalar_trace_t>(xmax);
+  auto const coefficients = polynomial_t<trace_coefficient_t, Degree>{};
+  auto const traced =
+      horner_indexed<decltype(coefficients), decltype(argument),
+                     trace_compute_t>(
+          coefficients, argument,
+          std::make_index_sequence<static_cast<std::size_t>(Degree)>{});
+  return summarize_trace(traced).operations;
 }
 
 template <std::floating_point T>
@@ -2123,6 +2183,64 @@ template <typename Algorithm, typename Subject, typename X>
   }(scheme_prepare(algorithm, subject));
 }
 
+template <typename Bound> struct value_and_error_bound {
+  Bound value{};
+  Bound error{};
+};
+
+template <typename Bound, typename Selector, typename P, typename X,
+          typename... Remaining>
+[[nodiscard]] constexpr auto multivariate_coefficient_bounds(
+    Selector const &coefficient_selector, P const &p, X const &xmax,
+    Remaining const &...remaining)
+    -> value_and_error_bound<Bound> {
+  auto const ax = magnitude_bound<Bound>(xmax);
+  auto const coefficient_bounds = [&](auto const &coeff) {
+    return value_and_error_bound<Bound>{
+        .value = polynomial_value_bound<Bound>(coeff, remaining...),
+        .error = static_cast<Bound>(
+            error_bound(coefficient_selector, coeff, remaining...))};
+  };
+  return coefficient_horner_fold(
+      p, coefficient_bounds,
+      [&](value_and_error_bound<Bound> accum, auto const &coeff) {
+        auto const next = coefficient_bounds(coeff);
+        return value_and_error_bound<Bound>{
+            .value = (accum.value * ax) + next.value,
+            .error = (accum.error * ax) + next.error};
+      });
+}
+
+template <typename Selector, typename P, typename X, typename... Remaining>
+  requires supports_selected_multivariate_evaluation<Selector, P, X,
+                                                     Remaining...> &&
+           std::floating_point<scalar_component_t<
+               selected_multivariate_polynomial_result_t<
+                   Selector, P, X, Remaining...>>>
+[[nodiscard]] constexpr auto multivariate_error_bound(
+    Selector const &coefficient_selector, P const &p, X const &xmax,
+    Remaining const &...remaining) {
+  constexpr auto degree = polynomial_subject_traits_t<P>::degree;
+  if constexpr (degree == 0) {
+    (void)xmax;
+    return error_bound(coefficient_selector, coefficient_by_degree<0>(p),
+                       remaining...);
+  } else {
+    using return_t = selected_multivariate_polynomial_result_t<
+        Selector, P, X, Remaining...>;
+    using coefficient_t = selected_multivariate_inner_result_t<
+        Selector, polynomial_coefficient_t<P>, Remaining...>;
+    using roundoff_t = error_scalar_t<return_t>;
+    using bound_t = error_bound_value_t<P, X, Remaining...>;
+    auto const ops = outer_horner_rounding_ops<degree, return_t, coefficient_t,
+                                                bound_t, roundoff_t>(xmax);
+    auto const bounds = multivariate_coefficient_bounds<bound_t>(
+        coefficient_selector, p, xmax, remaining...);
+    return bounds.error +
+           (gamma<bound_t, roundoff_t>(ops) * (bounds.value + bounds.error));
+  }
+}
+
 } // namespace detail
 
 template <typename Algorithm, typename P, typename X>
@@ -2131,6 +2249,19 @@ template <typename Algorithm, typename P, typename X>
 [[nodiscard]] constexpr auto tag_invoke(error_bound_t, Algorithm algorithm,
                                         P const &p, X const &xmax) {
   return detail::bound_via_scheme(algorithm, p, xmax);
+}
+
+template <typename P, typename X, typename... Remaining>
+  requires requires(P const &p, X const &xmax, Remaining const &...remaining) {
+    detail::multivariate_error_bound(horner, p, xmax,
+                                    remaining...);
+  }
+[[nodiscard]] constexpr auto tag_invoke(error_bound_t,
+                                        algorithm::multivariate_horner_t,
+                                        P const &p, X const &xmax,
+                                        Remaining const &...remaining) {
+  return detail::multivariate_error_bound(horner, p, xmax,
+                                          remaining...);
 }
 
 template <typename Algorithm, typename P, typename V>

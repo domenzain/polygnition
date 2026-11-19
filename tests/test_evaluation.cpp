@@ -444,6 +444,9 @@ int main() {
         !poly::evaluatable<poly::algorithm::multivariate_horner_t,
                            trait_only_subject, double, double>);
     static_assert(poly::evaluate(poly::dorn<2>, quadratic, 4.0) == 27.0);
+    static_assert(poly::error_bound(poly::multivariate_horner, p, 4.0, 5.0) ==
+                  poly::error_bound(poly::multivariate_horner, dense, 4.0,
+                                    5.0));
   };
 
   ut::test("degree-zero multivariate evaluation discards its outer argument") =

@@ -38,6 +38,15 @@ struct scalar_wrapper {
   return accum;
 }
 
+[[nodiscard]] auto bivariate_long_double_horner(auto const &p, long double x,
+                                                long double y) -> long double {
+  auto accum = 0.0L;
+  for (auto const &coeff : p) {
+    accum = (accum * x) + long_double_horner(coeff, y);
+  }
+  return accum;
+}
+
 template <typename P, typename X>
 concept can_compute_error_bound = requires(P const &p, X xmax) {
   poly::error_bound(p, xmax);
@@ -126,6 +135,17 @@ int main() {
     ut::expect(poly::error_bound(poly::knuth, p, unused) == 0.0);
     ut::expect((std::fetestexcept(FE_INVALID) & FE_INVALID) == 0);
 
+    using inner = poly::polynomial_t<double, 2>;
+    auto const inner_p = inner{1.0, -2.0, 3.0};
+    auto const outer = poly::polynomial_t<inner, 0>{inner_p};
+    std::feclearexcept(FE_ALL_EXCEPT);
+    auto const outer_value =
+        poly::evaluate(poly::multivariate_horner, outer, unused, 0.25);
+    auto const outer_bound =
+        poly::error_bound(poly::multivariate_horner, outer, unused, 1.0);
+    ut::expect(outer_value == poly::evaluate(inner_p, 0.25));
+    ut::expect(outer_bound == poly::error_bound(inner_p, 1.0));
+    ut::expect((std::fetestexcept(FE_INVALID) & FE_INVALID) == 0);
   };
 
   ut::test("bounds include inexact scalar lifts") = [] {
@@ -358,6 +378,39 @@ int main() {
     check(poly::dorn<2>, knuth_source, knuth_source, false);
     check(poly::motzkin, motzkin_source, motzkin_source, true);
     check(poly::knuth, knuth_source, knuth_source, true);
+  };
+
+  ut::test("multivariate_horner_error_bound_covers_nested_oracle") = [] {
+    using inner = poly::polynomial_t<double, 1>;
+    constexpr auto surface =
+        poly::polynomial_t<inner, 2>{inner{0.125, -0.5}, inner{1.5, 2.0},
+                                     inner{-3.0, 4.0}};
+    auto const x = 0.25;
+    auto const y = -0.5;
+    auto const got = poly::evaluate(poly::multivariate_horner, surface, x, y);
+    auto const oracle = bivariate_long_double_horner(surface, x, y);
+    auto const explicit_bound =
+        poly::error_bound(poly::multivariate_horner, surface, 1.0, 1.0);
+    ut::expect(explicit_bound > 0.0);
+    ut::expect(std::abs(static_cast<long double>(got) - oracle) <=
+               explicit_bound);
+  };
+
+  ut::test("degree-zero multivariate bound projects to its coefficient") = [] {
+    constexpr auto coefficient = poly::literal<1.0, -2.0, 3.0>();
+    constexpr auto constant_outer = poly::polynomial_t{coefficient};
+    constexpr auto inner_radius = 0.75;
+    auto const coefficient_bound =
+        poly::error_bound(poly::horner, coefficient, inner_radius);
+
+    ut::expect(poly::error_bound(
+                   poly::multivariate_horner, constant_outer,
+                   std::numeric_limits<double>::infinity(), inner_radius) ==
+               coefficient_bound);
+    ut::expect(poly::error_bound(
+                   poly::multivariate_horner, constant_outer,
+                   std::numeric_limits<double>::quiet_NaN(), inner_radius) ==
+               coefficient_bound);
   };
 
 }
