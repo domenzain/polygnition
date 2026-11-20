@@ -1,6 +1,7 @@
 #pragma once
 
 #include "polygnition/structured.hpp"
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <complex>
@@ -58,6 +59,17 @@ constexpr void cyclic_transform(std::array<R, Count> &values,
       remainder[Count - 1 - r] = values[r];
     for (std::size_t k = 0; k < Count; ++k)
       values[k] = lift_coefficient<R>(evaluate(horner, remainder, roots[k]));
+  }
+}
+// A second positive-exponent DFT sends index k to -k and multiplies by Count.
+template <std::floating_point T, std::size_t Count, typename Root>
+constexpr void inverse_cyclic_transform(std::array<split_complex<T>, Count> &values,
+                                       std::array<Root, Count> const &roots) {
+  cyclic_transform(values, roots);
+  std::reverse(values.begin() + 1, values.end());
+  for (auto &value : values) {
+    value.real /= static_cast<T>(Count);
+    value.imag /= static_cast<T>(Count);
   }
 }
 } // namespace detail
