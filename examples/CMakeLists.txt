@@ -26,3 +26,4 @@ if (ENABLE_TESTING)
     -DPROGRAM=$<TARGET_FILE:polygnition_erasure_shards>
     -P ${PROJECT_SOURCE_DIR}/tests/check_erasure_shards.cmake)
 endif()
+polygnition_add_example(cascaded_fir)
