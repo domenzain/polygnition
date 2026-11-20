@@ -1,4 +1,4 @@
-#include <polygnition/exact.hpp>
+#include <polygnition/prime_field.hpp>
 #include <limits>
 
 namespace poly = polygnition::polynomial;
@@ -23,6 +23,14 @@ static_assert(poly::sturm_count(repeated, -1, 2) == 1);
 static_assert(poly::sturm_count(repeated, -2, 2) == 2);
 static_assert(poly::sturm_count(repeated, 2, 3) == 0);
 static_assert(poly::sturm_count(poly::literal<-2, 0, 2, -3>(), -10, 10) == 1);
+
+using F = poly::prime_field<5>;
+static_assert(F{3} / F{2} == F{4});
+constexpr auto repeated_mod5 = poly::polynomial_t{F{1}, F{}, F{}, F{}, F{}, F{-1}};
+constexpr auto pparts = poly::squarefree_decompose(repeated_mod5);
+static_assert(pparts.size == 1 && pparts.factors[0].multiplicity == 5 &&
+              pparts.factors[0].polynomial.coeff(0) == F{-1});
+static_assert(poly::exact_gcd(repeated_mod5, poly::polynomial_t{F{2}, F{-2}}).coeff(1) == F{1});
 
 int main() {
   for (int a = -3; a <= 3; ++a) {

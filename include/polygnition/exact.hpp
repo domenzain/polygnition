@@ -210,6 +210,34 @@ template <class P> struct factorization_result {
   std::size_t size{};
 };
 
+namespace exact_detail {
+template <class P>
+constexpr void squarefree_parts(P const &f, int weight, factorization_result<P> &result) {
+  auto common = exact_gcd(f, derivative(f));
+  auto w = exact_quotient(f, common);
+  for (int multiplicity = 1; effective_degree(w) > 0; ++multiplicity) {
+    auto y = exact_gcd(w, common);
+    auto factor = exact_quotient(w, y);
+    if (effective_degree(factor) > 0)
+      result.factors[result.size++] = {factor, multiplicity * weight};
+    common = exact_quotient(common, y);
+    w = y;
+  }
+  if (effective_degree(common) > 0) {
+    using T = typename P::value_type;
+    if constexpr (requires(T x) { T::characteristic; T::inverse_frobenius(x); }) {
+      // A vanishing derivative leaves only terms with exponent divisible by p.
+      P root{};
+      for (int i = 0; i <= effective_degree(common) / T::characteristic; ++i)
+        root[P::degree - i] = T::inverse_frobenius(common.coeff(i * T::characteristic));
+      squarefree_parts(root, weight * T::characteristic, result);
+    } else {
+      throw std::domain_error("positive characteristic requires inverse Frobenius");
+    }
+  }
+}
+} // namespace exact_detail
+
 // TAOCP 4.6.2 ex. 34. Each entry groups the factors of one multiplicity.
 // The zero polynomial has no finite factorization.
 template <detail::extended_polynomial_operand P>
@@ -221,18 +249,7 @@ template <detail::extended_polynomial_operand P>
   auto f = normalize(buffer<P::degree>(input));
   factorization_result<decltype(f)> result{};
   result.scalar = quotient(input.coeff(n), f.coeff(n));
-  auto common = exact_gcd(f, derivative(f));
-  auto w = exact_quotient(f, common);
-  for (int multiplicity = 1; effective_degree(w) > 0; ++multiplicity) {
-    auto y = exact_gcd(w, common);
-    auto factor = exact_quotient(w, y);
-    if (effective_degree(factor) > 0)
-      result.factors[result.size++] = {factor, multiplicity};
-    common = exact_quotient(common, y);
-    w = y;
-  }
-  if (effective_degree(common) > 0)
-    throw std::domain_error("positive characteristic requires inverse Frobenius");
+  squarefree_parts(f, 1, result);
   return result;
 }
 

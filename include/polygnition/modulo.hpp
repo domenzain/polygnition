@@ -1,5 +1,6 @@
 #pragma once
 #include "polygnition/structured.hpp"
+#include "polygnition/detail/binary_power.hpp"
 #include <limits>
 
 namespace polygnition::polynomial {
@@ -109,17 +110,8 @@ template <polynomial_t Modulus, std::integral Integer>
   if constexpr (std::signed_integral<Integer>)
     if (n < 0)
       throw std::domain_error("negative residue exponent");
-  // TAOCP 4.6.3, Algorithm A. Direct products let Clang keep accumulator
-  // coefficients in separate registers across iterations of a residue jump.
-  polynomial_residue<Modulus> result{1};
-  while (n != 0) {
-    if (n % 2)
-      result = result * base;
-    n /= 2;
-    if (n != 0)
-      base = base * base;
-  }
-  return result;
+  return detail::binary_power(1, base, n,
+                              [](auto a, auto b) { return a * b; });
 }
 
 } // namespace polygnition::polynomial
