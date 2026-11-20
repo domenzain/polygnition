@@ -34,6 +34,13 @@ differentiation, and circular convolution in one application.
 For structured sequences `x*ω^k`, [cyclic simultaneous evaluation](docs/cyclic.md)
 shares one binomial remainder and a small Fourier transform across the points.
 
+Long filter cascades, changing interpolation tables and exact erasure grids have
+explicit plans. The [workload guide](docs/taocp.md#workloads-and-limits) pairs
+each with a runnable example and [native timings](docs/taocp.md#measurements-on-the-two-native-targets).
+
+[Exact polynomial algebra](docs/exact.md) covers common-factor cancellation,
+real-root counts and integer or finite-field factorization.
+
 ## Why care this much about polynomial evaluation?
 
 Because in the hot paths below, the polynomial is not a line item. It is the
@@ -315,9 +322,8 @@ Taylor arguments use the existing degree and truncation rules.
 binary power/sum composition, avoiding division and cancellation near one.
 For real coefficients at known unit-circle arguments, the explicit
 `knuth_unit_circle` strategy shares Knuth's recurrence while substituting the
-known norm. That domain promise is the caller's responsibility. See the
-[TAOCP audit](docs/taocp.md) for the fragments, numerical contracts, and measured
-decisions behind these specializations.
+known norm. That domain promise is the caller's responsibility. The TAOCP audit
+maps Knuth's equations to the kernels and links the dense arithmetic and evaluation workloads to their examples. [Source map](docs/taocp.md#coverage-of-the-chapter) · [Workloads and limits](docs/taocp.md#workloads-and-limits).
 
 `polygnition/prepared.hpp` prepares an evaluator for repeated use. It performs
 preprocessing once and can select a strategy for an intended argument shape:
