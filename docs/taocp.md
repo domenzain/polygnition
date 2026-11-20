@@ -86,6 +86,8 @@ and more variable on the Intel host.
 The complete suite passed all 44 tests on Intel macOS with GCC 15.2,
 Apple Clang 17 and LLVM Clang 24, and on AMD Linux with GCC 14.2,
 GCC 15.0.1 and Clang 20.1. The suite includes the generated-code contracts.
+The [compiler compatibility guide](compiler-compatibility.md) extends this
+check to individual GCC and LLVM point releases.
 The existing 79-case GCC regression harness compared the pre-audit
 `dev` tip (`67a43ca2b`) with these headers. Across eleven paired samples
 per case, the geometric mean of the new-to-old timing ratios was

@@ -426,6 +426,8 @@ selection searches the tuning table in order and checks evaluator conformance
 only for matching rows. If none qualifies, it checks the subject's native
 strategy. Batch selection also validates the proposed lane width. Knuth's
 recurrence uses the shared indexed fold to carry its two accumulators.
+The [compiler compatibility guide](docs/compiler-compatibility.md) lists tested
+point releases, the C++23 language boundary and the reduced compiler cases.
 
 ## Algebra helpers
 
