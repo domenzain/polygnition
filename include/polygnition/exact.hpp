@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <limits>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 
 namespace polygnition::polynomial {
@@ -74,7 +75,7 @@ template <class T> constexpr T quotient(T a, T b) {
   return a / b;
 }
 
-enum class division { ordinary, pseudo };
+enum class division { ordinary, pseudo, divisibility };
 template <class P> struct division_result {
   typename P::value_type scale{1};
   P quotient{};
@@ -95,7 +96,11 @@ constexpr auto reduce(P const &u, Q const &v) {
   for (int d = effective_degree(r); d >= n; --d) {
     auto k = d - n;
     auto q = r.coeff(d);
-    if constexpr (Mode == division::ordinary) {
+    if constexpr (Mode != division::pseudo) {
+      if constexpr (Mode == division::divisibility) {
+        // -1 divides every coefficient, including the most negative integer.
+        if (lead != T{-1} && q % lead != 0) return std::optional<decltype(r)>{};
+      }
       q = quotient(q, lead);
     } else {
       if constexpr (KeepQuotient) {
@@ -112,7 +117,10 @@ constexpr auto reduce(P const &u, Q const &v) {
       if (j >= k) x = difference(x, product(q, v.coeff(j - k)));
     }
   }
-  if constexpr (KeepQuotient) {
+  if constexpr (Mode == division::divisibility) {
+    if (effective_degree(r) >= 0) return std::optional<decltype(r)>{};
+    return std::optional{out.quotient};
+  } else if constexpr (KeepQuotient) {
     out.remainder = r;
     return out;
   } else {

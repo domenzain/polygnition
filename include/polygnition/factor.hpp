@@ -103,4 +103,128 @@ template <detail::extended_polynomial_operand P>
     exact_detail::split_berlekamp(groups.factors[i].polynomial, groups.factors[i].multiplicity, out);
   return out;
 }
+
+namespace exact_detail {
+// At consecutive integer nodes, Newton divided differences divide by the
+// order. An integer-coefficient polynomial has integral divided differences.
+template <class P>
+constexpr std::optional<P> interpolate_divisor(P const &f, int d, typename P::value_type sample,
+                                               std::array<typename P::value_type, P::degree + 1> y) {
+  using T = typename P::value_type;
+  // Values at 0,...,d-1 determine the lower Newton coefficients. The
+  // coefficient of x(x-1)...(x-d+1) is the known leading coefficient y[d].
+  for (int order = 1; order < d; ++order)
+    for (int i = d - 1; i >= order; --i) {
+      auto delta = difference(y[i], y[i - 1]);
+      if (delta % order != 0) return {};
+      y[i] = delta / order;
+    }
+  // The extra sample at d rejects candidates before expanding their
+  // coefficients or carrying out potentially much larger divisions.
+  T at_d = y[d];
+  for (int i = d - 1; i >= 0; --i)
+    at_d = sum(product(at_d, static_cast<T>(d - i)), y[i]);
+  if (at_d == 0 || (at_d != -1 && sample % at_d != 0)) return {};
+  P g{};
+  for (int i = d; i >= 0; --i) {
+    // Replace g(x) by (x-i)g(x)+y_i, descending to preserve the old coefficients.
+    for (int j = d - i; j >= 0; --j) {
+      auto shift = product(static_cast<T>(i), g.coeff(j));
+      g[P::degree - j] = difference(j == 0 ? y[i] : g.coeff(j - 1), shift);
+    }
+  }
+  // A divisor of the primitive input is already primitive (Gauss's lemma).
+  if (reduce<division::divisibility, true>(f, g)) return g;
+  return {};
+}
+
+template <class P> constexpr std::optional<P> integer_divisor(P const &f) {
+  using T = typename P::value_type;
+  static_assert(std::same_as<T, std::intmax_t>); // Every integer sample node fits.
+  using U = std::make_unsigned_t<T>;
+  int n = effective_degree(f);
+  std::array<T, P::degree + 1> samples{}, values{};
+  for (int i = 0; i <= n / 2; ++i) {
+    for (auto c : f) samples[i] = sum(product(samples[i], static_cast<T>(i)), c);
+    if (samples[i] == 0) {
+      P linear{};
+      linear[P::degree - 1] = 1;
+      linear[P::degree] = -static_cast<T>(i);
+      return linear;
+    }
+  }
+  // Kronecker's enumeration (TAOCP 4.6.2, pp. 449–450): a divisor of
+  // degree d takes divisors of f(i) as its values at i = 0,...,d-1.
+  // Its positive leading coefficient divides lc(f).
+  for (int d = 1; d <= n / 2; ++d) {
+    auto choose = [&](auto const &self, int i) -> std::optional<P> {
+      if (i > d) return interpolate_divisor(f, d, samples[d], values);
+      U bound = magnitude(i == d ? f.coeff(n) : samples[i]);
+      auto try_magnitude = [&](U value) -> std::optional<P> {
+        if (value <= static_cast<U>(std::numeric_limits<T>::max())) {
+          values[i] = static_cast<T>(value);
+          if (auto result = self(self, i + 1)) return result;
+          if (i == d) return {}; // Positive-leading primitive factors.
+        }
+        values[i] = from_magnitude<T>(value, true);
+        return self(self, i + 1);
+      };
+      for (U v = 1; v <= bound / v; ++v) {
+        if (bound % v != 0) continue;
+        if (auto result = try_magnitude(v)) return result;
+        if (bound / v != v)
+          if (auto result = try_magnitude(bound / v)) return result;
+      }
+      return {};
+    };
+    if (auto g = choose(choose, 0)) return g;
+  }
+  return {};
+}
+template <class P>
+constexpr void split_integers(P f, factorization_result<P> &out) {
+  while (effective_degree(f) > 1) {
+    auto g = integer_divisor(f);
+    if (!g) break;
+    // The first divisor in an increasing-degree search is irreducible.
+    // Remove all its copies before searching the cofactor for another.
+    int copies = 0;
+    while (auto q = reduce<division::divisibility, true>(f, *g)) {
+      f = *q;
+      ++copies;
+    }
+    out.factors[out.size++] = {*g, copies};
+  }
+  if (effective_degree(f) > 0)
+    out.factors[out.size++] = {f, 1};
+}
+
+} // namespace exact_detail
+
+// Complete low-degree factorization over Z by divisor enumeration.
+template <detail::extended_polynomial_operand P>
+  requires std::signed_integral<typename P::value_type>
+[[nodiscard]] constexpr auto factor_integer(P const &input) {
+  using T = typename P::value_type;
+  constexpr int N = P::degree;
+  polynomial_t<std::intmax_t, N> widened{};
+  std::copy(input.begin(), input.end(), widened.begin());
+  int n = effective_degree(widened);
+  if (n < 0) throw std::domain_error("cannot factor the zero polynomial");
+  auto primitive = exact_detail::normalize(widened);
+  factorization_result<decltype(widened)> full{};
+  if (n > 0) exact_detail::split_integers(primitive, full);
+  factorization_result<polynomial_t<T, N>> out{};
+  auto narrow = [](std::intmax_t c) -> T {
+    if (!std::in_range<T>(c)) throw std::overflow_error("integer factor coefficient overflow");
+    return static_cast<T>(c);
+  };
+  out.scalar = narrow(exact_detail::quotient(widened.coeff(n), primitive.coeff(n)));
+  out.size = full.size;
+  for (std::size_t i = 0; i < full.size; ++i) {
+    out.factors[i].multiplicity = full.factors[i].multiplicity;
+    std::ranges::transform(full.factors[i].polynomial, out.factors[i].polynomial.begin(), narrow);
+  }
+  return out;
+}
 } // namespace polygnition::polynomial

@@ -75,6 +75,18 @@ bool verify_binary_factors() {
   }
   return true;
 }
+constexpr auto biquadratic = poly::polynomial_t{6, 2, 5, 1, 1};
+constexpr auto zsplit = poly::factor_integer(biquadratic); // (2x²+1)(3x²+x+1)
+static_assert(zsplit.size == 2 && zsplit.scalar == 1);
+static_assert(poly::same_polynomial(zsplit.factors[0].polynomial * zsplit.factors[1].polynomial,
+                                    biquadratic));
+constexpr auto negative = poly::factor_integer(poly::polynomial_t{-4, 4, -1} * -3);
+static_assert(negative.size == 1 && negative.scalar == 3 && negative.factors[0].multiplicity == 2);
+static_assert(poly::factor_integer(poly::polynomial_t{2, 0, -1}).size == 1);
+
+constexpr auto narrow = poly::polynomial_t<signed char, 4>{6, 2, 5, 1, 1};
+static_assert(poly::factor_integer(narrow).size == 2);
+
 int main() {
   if (!verify_binary_factors()) return 1;
   for (int a = -3; a <= 3; ++a) {
