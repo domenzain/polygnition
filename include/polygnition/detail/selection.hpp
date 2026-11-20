@@ -134,9 +134,9 @@ template <typename P> [[nodiscard]] consteval auto motzkin_polynomial_is_safe() 
                  static_cast<long double>(c[2]), static_cast<long double>(c[3]),
                  static_cast<long double>(c[4]));
     };
-    // An overflowing constant expression rejects this optimization; it must
-    // not make an otherwise evaluable polynomial ill-formed.
-    if constexpr (requires { typename std::bool_constant<safe()>; }) {
+    // A constant-expression overflow sends this quartic to the general evaluator.
+    // Clang 18 needs the stateless closure constructed inside the requirement.
+    if constexpr (requires { typename std::bool_constant<decltype(safe){}()>; }) {
       return safe();
     } else {
       return false;
