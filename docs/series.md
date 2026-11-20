@@ -24,8 +24,27 @@ constant must be a unit. For real and complex fields it must be nonzero, for
 signed integers it must be ±1, and for an unsigned word it must be odd.
 Unsigned arithmetic then takes place modulo the word size's power of two.
 
-GCC 14 and experimental GCC 15.0 use an initialized empty member to work around
-a compiler crash when reading a zero-initialized Taylor series in a constant
-expression. Taylor values on these versions retain their size, alignment,
-aggregate initialization and trivial copying. They lose standard layout and
-trivial default construction.
+## Jump ahead in a run-length constrained encoder
+
+The number of binary strings of length `n` that never contain two consecutive
+ones satisfies `c[n+2] = c[n+1] + c[n]`, with initial counts 1 and 2. Reduce
+`x^n` modulo `x²-x-1` to obtain two weights. They apply to any pair of initial
+counts, so the same jump can be reused across boundary conditions.
+
+```cpp
+#include <cstdint>
+#include <polygnition/modulo.hpp>
+namespace p = polygnition::polynomial;
+using word = std::uint32_t;
+constexpr auto x = p::modulo(p::literal<word{1}, word(-1), word(-1)>());
+constexpr auto w = p::power(x, 1000000000000ULL);
+constexpr word count_low_word = w.coeff(0) + word{2} * w.coeff(1);
+```
+
+The unsigned result is the low 32 bits of the exact count. A modulus of degree
+`d` retains `d` coefficient slots and requires a leading coefficient of one.
+The nonnegative power costs O(d² log n) arithmetic operations with direct
+multiplication, as in §4.6.3, exercise 26 and its answer on p.695. Binary
+powering in an approximate floating quotient ring can accumulate roundoff.
+For signed machine integers, the intermediate product and reduction coefficients
+must be representable. Use an unsigned coefficient for arithmetic modulo a word.
