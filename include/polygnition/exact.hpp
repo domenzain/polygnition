@@ -235,4 +235,54 @@ template <detail::extended_polynomial_operand P>
     throw std::domain_error("positive characteristic requires inverse Frobenius");
   return result;
 }
+
+namespace exact_detail {
+template <std::signed_integral T> constexpr T sum(T a, T b) {
+  if ((b > 0 && a > std::numeric_limits<T>::max() - b) ||
+      (b < 0 && a < std::numeric_limits<T>::min() - b))
+    throw std::overflow_error("polynomial coefficient sum overflow");
+  return a + b;
+}
+struct sign_variations {
+  int last{}, count{};
+
+  template <class P> constexpr void observe(P const &p, typename P::value_type x) {
+    typename P::value_type y{};
+    for (auto c : p) y = sum(product(y, x), c);
+    int sign = (y > 0) - (y < 0);
+    if (sign == 0) return;
+    if (last != 0 && sign != last) ++count;
+    last = sign;
+  }
+};
+} // namespace exact_detail
+
+// TAOCP 4.6.1, eq. (29). Count distinct real roots in (left, right] using
+// exact endpoint signs of the squarefree polynomial's Sturm sequence.
+template <detail::extended_polynomial_operand P>
+  requires std::signed_integral<typename P::value_type>
+[[nodiscard]] constexpr int sturm_count(P const &p, typename P::value_type left,
+                                        typename P::value_type right) {
+  using namespace exact_detail;
+  if (left > right) throw std::domain_error("reversed root-count interval");
+  auto u = normalize(buffer<P::degree>(p));
+  if (effective_degree(u) < 0) throw std::domain_error("zero polynomial has infinitely many roots");
+  if (effective_degree(u) == 0 || left == right) return 0;
+  u = exact_quotient(u, exact_gcd(u, derivative(u)));
+  auto v = normalize(derivative(u), false);
+  sign_variations a{}, b{};
+  while (true) {
+    a.observe(u, left);
+    b.observe(u, right);
+    int n = effective_degree(v);
+    if (n < 0) return a.count - b.count;
+    // Algorithm R scales the ordinary remainder by lc(v)^(deg(u)-n+1).
+    bool negative_scale = v.coeff(n) < 0 && (effective_degree(u) - n + 1) % 2;
+    auto r = normalize(reduce<division::pseudo, false>(u, v), false);
+    if (!negative_scale)
+      for (auto &c : r) c = difference(typename P::value_type{}, c);
+    u = v;
+    v = r;
+  }
+}
 } // namespace polygnition::polynomial
