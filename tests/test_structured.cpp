@@ -11,6 +11,14 @@
 namespace poly = polygnition::polynomial;
 namespace ut = boost::ut;
 
+// A frame shorter than its modulus is already reduced, even for wide grids.
+static_assert([] {
+  poly::polynomial_t<int, 256> frame{};
+  frame.front() = 3;
+  frame.back() = 5;
+  return poly::remainder_binomial<257>(frame, 2) == frame;
+}());
+
 namespace {
 struct nonsquare_argument {
   double value;

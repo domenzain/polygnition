@@ -111,13 +111,18 @@ template <int Stride, typename P, typename A>
     using R = detail::coefficient_embedding_t<
         detail::polynomial_coefficient_t<Source>, Argument>;
     polynomial_t<R, reduced> result{};
-    [&]<std::size_t... I>(std::index_sequence<I...>) {
-      ((result[static_cast<std::size_t>(reduced) - I] =
-            detail::lift_coefficient<R>(
-                detail::evaluate_residue<Stride, static_cast<int>(I)>(
-                    source, argument))),
-       ...);
-    }(std::make_index_sequence<static_cast<std::size_t>(reduced + 1)>{});
+    if constexpr (degree < Stride) {
+      for (std::size_t i = 0; i < result.size(); ++i)
+        result[i] = detail::lift_coefficient<R>(source[i]);
+    } else {
+      [&]<std::size_t... I>(std::index_sequence<I...>) {
+        ((result[static_cast<std::size_t>(reduced) - I] =
+              detail::lift_coefficient<R>(
+                  detail::evaluate_residue<Stride, static_cast<int>(I)>(
+                      source, argument))),
+         ...);
+      }(std::make_index_sequence<static_cast<std::size_t>(reduced + 1)>{});
+    }
     return result;
   };
   return detail::constexpr_lifted<kernel>(p, a);
