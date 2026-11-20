@@ -439,6 +439,7 @@ struct split_complex {
   constexpr split_complex() noexcept = default;
   constexpr explicit(false) split_complex(T r) noexcept : real(r), imag{} {}
   constexpr split_complex(T r, T i) noexcept : real(r), imag(i) {}
+  friend constexpr bool operator==(split_complex const &, split_complex const &) = default;
 
   friend constexpr auto operator+(split_complex a, split_complex b) noexcept
       -> split_complex {

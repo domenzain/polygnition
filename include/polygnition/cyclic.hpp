@@ -72,6 +72,29 @@ constexpr void inverse_cyclic_transform(std::array<split_complex<T>, Count> &val
     value.imag /= static_cast<T>(Count);
   }
 }
+
+// All points on this orbit have the same Count-th power. Fold the exponent
+// classes once and scale their coefficients by the powers of the origin.
+template <std::size_t Count, typename R, typename P, typename X>
+constexpr auto cyclic_coefficients(P const &p, X const &x) {
+  auto const shared =
+      shared_residue_argument<static_cast<int>(Count), P, error_scalar_t<R>>(x);
+  auto const remainder =
+      remainder_binomial<static_cast<int>(Count)>(p, shared);
+  constexpr auto reduced_degree = decltype(remainder)::degree;
+  std::array<R, Count> values{};
+  values[0] = lift_coefficient<R>(remainder.coeff(0));
+  if constexpr (reduced_degree > 0) {
+    auto power = lift_coefficient<R>(x);
+    for (int r = 1; r <= reduced_degree; ++r) {
+      values[static_cast<std::size_t>(r)] =
+          lift_coefficient<R>(remainder.coeff(r)) * power;
+      if (r < reduced_degree)
+        power = power * lift_coefficient<R>(x);
+    }
+  }
+  return values;
+}
 } // namespace detail
 
 // A caller-supplied primitive Count-th root omega defines the output order
@@ -110,22 +133,7 @@ public:
              }
   [[nodiscard]] constexpr auto operator()(P const &p, X const &x) const {
     using R = detail::cyclic_result_t<P, X, Root>;
-    auto const shared =
-        detail::shared_residue_argument<static_cast<int>(Count), P, detail::error_scalar_t<R>>(x);
-    auto const remainder =
-        remainder_binomial<static_cast<int>(Count)>(p, shared);
-    constexpr auto reduced_degree = decltype(remainder)::degree;
-    std::array<R, Count> values{};
-    values[0] = detail::lift_coefficient<R>(remainder.coeff(0));
-    if constexpr (reduced_degree > 0) {
-      auto power = detail::lift_coefficient<R>(x);
-      for (int r = 1; r <= reduced_degree; ++r) {
-        values[static_cast<std::size_t>(r)] =
-            detail::lift_coefficient<R>(remainder.coeff(r)) * power;
-        if (r < reduced_degree)
-          power = power * detail::lift_coefficient<R>(x);
-      }
-    }
+    auto values = detail::cyclic_coefficients<Count, R>(p, x);
     detail::cyclic_transform(values, roots_);
     return values;
   }
