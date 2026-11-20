@@ -8,7 +8,12 @@ constexpr auto v = poly::polynomial_t{2, 1};
 constexpr auto qr = poly::pseudo_divide(u, v);
 static_assert(qr.scale == 4 && qr.quotient.coeff(1) == 2 &&
               qr.quotient.coeff(0) == -1 && qr.remainder.coeff(0) == -3);
+static_assert(poly::same_polynomial(poly::exact_gcd(poly::literal<0, -4, -4>(),
+                                                    poly::polynomial_t{6, 6}),
+                                    poly::polynomial_t{2, 2}));
 constexpr auto zero = poly::polynomial_t{0};
+static_assert(poly::effective_degree(poly::exact_gcd(zero, zero)) == -1);
+static_assert(poly::same_polynomial(poly::exact_gcd(u, zero), u));
 
 int main() {
   for (int a = -3; a <= 3; ++a) {

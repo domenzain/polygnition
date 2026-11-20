@@ -3,11 +3,18 @@
 
 #include <cstdint>
 #include <limits>
+#include <numeric>
 #include <stdexcept>
 
 namespace polygnition::polynomial {
 
+// Specialize for an exact field whose arithmetic, zero test and division are exact.
+template <class T> inline constexpr bool enable_exact_field = false;
+
 namespace exact_detail {
+template <class T>
+concept gcd_coefficient = std::signed_integral<T> || enable_exact_field<T>;
+
 template <class P, class Q>
 concept same_domain = detail::extended_polynomial_operand<P> &&
                       detail::extended_polynomial_operand<Q> &&
@@ -24,6 +31,15 @@ template <std::signed_integral T> constexpr auto magnitude(T a) {
   using U = std::make_unsigned_t<T>;
   return a < 0 ? static_cast<U>(U{0} - static_cast<U>(a)) : static_cast<U>(a);
 }
+template <std::signed_integral T>
+constexpr T from_magnitude(std::make_unsigned_t<T> a, bool negative) {
+  if (negative && a == magnitude(std::numeric_limits<T>::min()))
+    return std::numeric_limits<T>::min();
+  if (a > static_cast<std::make_unsigned_t<T>>(std::numeric_limits<T>::max()))
+    throw std::overflow_error("polynomial coefficient overflow");
+  return negative ? -static_cast<T>(a) : static_cast<T>(a);
+}
+
 template <class T> constexpr T product(T a, T b) {
   if constexpr (std::signed_integral<T>) {
     bool negative = (a < 0) != (b < 0);
@@ -48,15 +64,27 @@ template <class T> constexpr T difference(T a, T b) {
   return a - b;
 }
 
+template <class T> constexpr T quotient(T a, T b) {
+  if (b == T{}) throw std::domain_error("zero coefficient divisor");
+  if constexpr (std::signed_integral<T>) {
+    if (a == std::numeric_limits<T>::min() && b == T{-1})
+      throw std::overflow_error("polynomial coefficient quotient overflow");
+    if (a % b != 0) throw std::domain_error("inexact polynomial quotient");
+  }
+  return a / b;
+}
+
+enum class division { ordinary, pseudo };
 template <class P> struct division_result {
   typename P::value_type scale{1};
   P quotient{};
   P remainder{};
 };
 
-// TAOCP 4.6.1 R2 scales even when the next leading coefficient is zero.
-template <class P, class Q>
-constexpr auto pseudo_reduce(P const &u, Q const &v) {
+// TAOCP 4.6.1 D2 and R2. Algorithm R scales the entire live remainder
+// at each elimination, including steps whose leading coefficient is zero.
+template <division Mode, bool KeepQuotient, class P, class Q>
+constexpr auto reduce(P const &u, Q const &v) {
   using T = typename P::value_type;
   constexpr int N = P::degree;
   auto r = buffer<N>(u);
@@ -67,19 +95,52 @@ constexpr auto pseudo_reduce(P const &u, Q const &v) {
   for (int d = effective_degree(r); d >= n; --d) {
     auto k = d - n;
     auto q = r.coeff(d);
-    out.scale = product(out.scale, lead);
-    for (int j = k + 1; j <= N; ++j)
-      out.quotient[N - j] = product(out.quotient.coeff(j), lead);
-    out.quotient[N - k] = q;
+    if constexpr (Mode == division::ordinary) {
+      q = quotient(q, lead);
+    } else {
+      if constexpr (KeepQuotient) {
+        out.scale = product(out.scale, lead);
+        for (int j = k + 1; j <= N; ++j)
+          out.quotient[N - j] = product(out.quotient.coeff(j), lead);
+      }
+    }
+    if constexpr (KeepQuotient) out.quotient[N - k] = q;
     r[N - d] = T{};
-    for (int j = d - 1; j >= 0; --j) {
+    for (int j = d - 1; j >= (Mode == division::pseudo ? 0 : k); --j) {
       auto &x = r[N - j];
-      x = product(x, lead);
+      if constexpr (Mode == division::pseudo) x = product(x, lead);
       if (j >= k) x = difference(x, product(q, v.coeff(j - k)));
     }
   }
-  out.remainder = r;
-  return out;
+  if constexpr (KeepQuotient) {
+    out.remainder = r;
+    return out;
+  } else {
+    return r;
+  }
+}
+
+template <class P> constexpr auto content(P const &p) {
+  using T = typename P::value_type;
+  std::make_unsigned_t<T> g{};
+  for (T c : p) g = std::gcd(g, magnitude(c));
+  return g;
+}
+
+template <class P> constexpr P normalize(P p, bool positive_leading = true) {
+  using T = typename P::value_type;
+  auto n = effective_degree(p);
+  if (n < 0) return p;
+  if constexpr (std::signed_integral<T>) {
+    auto g = content(p);
+    bool flip = positive_leading && p.coeff(n) < 0;
+    for (auto &x : p)
+      x = from_magnitude<T>(magnitude(x) / g, (x < 0) != flip);
+  } else {
+    auto lead = p.coeff(n);
+    for (auto &x : p) x = quotient(x, lead);
+  }
+  return p;
 }
 } // namespace exact_detail
 
@@ -87,7 +148,33 @@ constexpr auto pseudo_reduce(P const &u, Q const &v) {
 // Results retain the numerator capacity so padded runtime divisors are valid.
 template <class P, class Q> requires exact_detail::same_domain<P, Q>
 [[nodiscard]] constexpr auto pseudo_divide(P const &u, Q const &v) {
-  return exact_detail::pseudo_reduce(u, v);
+  return exact_detail::reduce<exact_detail::division::pseudo, true>(u, v);
 }
 
+// TAOCP 4.6.1, pp. 424–427. Field GCDs are monic. Integer GCDs carry
+// the GCD of the input contents and have positive leading coefficient.
+template <class P, class Q>
+  requires exact_detail::same_domain<P, Q> &&
+           exact_detail::gcd_coefficient<typename P::value_type>
+[[nodiscard]] constexpr auto exact_gcd(P const &a, Q const &b) {
+  using namespace exact_detail;
+  using T = typename P::value_type;
+  constexpr int capacity = std::max(P::degree, Q::degree);
+  auto u = normalize(buffer<capacity>(a));
+  auto v = normalize(buffer<capacity>(b));
+  while (effective_degree(v) >= 0) {
+    constexpr auto mode = std::signed_integral<T> ? division::pseudo : division::ordinary;
+    auto r = reduce<mode, false>(u, v);
+    u = v;
+    v = normalize(r);
+  }
+  if constexpr (std::signed_integral<T>) {
+    auto g = std::gcd(content(a), content(b));
+    if (g != 0) {
+      auto factor = from_magnitude<T>(g, false);
+      for (auto &x : u) x = product(x, factor);
+    }
+  }
+  return u;
+}
 } // namespace polygnition::polynomial
