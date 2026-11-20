@@ -12,3 +12,9 @@ polygnition_add_example(composition_showcase)
 polygnition_add_example(option_stress)
 polygnition_add_example(sensor_filter)
 polygnition_add_example(exact_calibration)
+polygnition_add_example(trace_resampler "${PROJECT_SOURCE_DIR}/docs/toolbox/data/applied/signal.csv" noisy)
+
+if (ENABLE_TESTING)
+  set_tests_properties(example_trace_resampler PROPERTIES
+    PASS_REGULAR_EXPRESSION "0[.]5,0[.]14758888792623")
+endif()
