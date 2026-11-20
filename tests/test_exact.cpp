@@ -1,5 +1,6 @@
-#include <polygnition/prime_field.hpp>
+#include <polygnition/factor.hpp>
 #include <limits>
+#include <bit>
 
 namespace poly = polygnition::polynomial;
 
@@ -32,7 +33,50 @@ static_assert(pparts.size == 1 && pparts.factors[0].multiplicity == 5 &&
               pparts.factors[0].polynomial.coeff(0) == F{-1});
 static_assert(poly::exact_gcd(repeated_mod5, poly::polynomial_t{F{2}, F{-2}}).coeff(1) == F{1});
 
+constexpr auto all_linear = poly::polynomial_t{F{1}, F{}, F{}, F{}, F{-1}};
+constexpr auto split = poly::factor_mod_prime(all_linear);
+static_assert(split.size == 4);
+constexpr auto irreducible = poly::polynomial_t{F{1}, F{}, F{2}};
+static_assert(poly::factor_mod_prime(irreducible).size == 1);
+
+// Independent bit-polynomial arithmetic over F2 checks reconstruction and
+// irreducibility for every nonzero polynomial below degree eight.
+constexpr unsigned multiply_bits(unsigned a, unsigned b) {
+  unsigned result{};
+  while (b != 0) {
+    if (b & 1U) result ^= a;
+    a <<= 1;
+    b >>= 1;
+  }
+  return result;
+}
+constexpr unsigned reduce_bits(unsigned a, unsigned b) {
+  while (std::bit_width(a) >= std::bit_width(b))
+    a ^= b << (std::bit_width(a) - std::bit_width(b));
+  return a;
+}
+bool verify_binary_factors() {
+  using G = poly::prime_field<2>;
+  for (unsigned bits = 1; bits < 256; ++bits) {
+    poly::polynomial_t<G, 7> p{};
+    for (int i = 0; i < 8; ++i) p[7-i] = G{(bits >> i) & 1U};
+    auto f = poly::factor_mod_prime(p);
+    unsigned product = f.scalar.residue();
+    for (std::size_t j = 0; j < f.size; ++j) {
+      unsigned factor{};
+      for (auto c : f.factors[j].polynomial) factor = 2 * factor + c.residue();
+      if (factor < 2) return false;
+      for (unsigned t = 2; 2 * (std::bit_width(t) - 1) <= std::bit_width(factor) - 1; ++t)
+        if (reduce_bits(factor, t) == 0) return false;
+      for (int k = 0; k < f.factors[j].multiplicity; ++k)
+        product = multiply_bits(product, factor);
+    }
+    if (product != bits) return false;
+  }
+  return true;
+}
 int main() {
+  if (!verify_binary_factors()) return 1;
   for (int a = -3; a <= 3; ++a) {
     for (int b = -3; b <= 3; ++b) {
       auto dividend = poly::polynomial_t{a, b, a + b};
