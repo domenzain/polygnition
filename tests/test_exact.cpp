@@ -84,6 +84,12 @@ constexpr auto negative = poly::factor_integer(poly::polynomial_t{-4, 4, -1} * -
 static_assert(negative.size == 1 && negative.scalar == 3 && negative.factors[0].multiplicity == 2);
 static_assert(poly::factor_integer(poly::polynomial_t{2, 0, -1}).size == 1);
 
+constexpr auto knuth_u = poly::polynomial_t{1LL, 0LL, 1LL, 0LL, -3LL, -3LL, 8LL, 2LL, -5LL};
+constexpr auto knuth_v = poly::polynomial_t{3LL, 0LL, 5LL, 0LL, -4LL, -9LL, 21LL};
+static_assert(poly::same_polynomial(poly::exact_gcd<poly::integer_gcd::subresultant>(knuth_v, knuth_u),
+                                    poly::polynomial_t{1LL}));
+static_assert(poly::same_polynomial(poly::exact_gcd<poly::integer_gcd::subresultant>(u, zero), u));
+
 constexpr auto narrow = poly::polynomial_t<signed char, 4>{6, 2, 5, 1, 1};
 static_assert(poly::factor_integer(narrow).size == 2);
 
@@ -93,6 +99,11 @@ int main() {
     for (int b = -3; b <= 3; ++b) {
       auto dividend = poly::polynomial_t{a, b, a + b};
       auto divisor = poly::polynomial_t{0, b, 1};
+      auto scaled = poly::polynomial_t{2, -1} * dividend;
+      auto scaled_v = poly::polynomial_t{2, -1} * divisor;
+      auto expected = poly::exact_gcd(scaled, scaled_v);
+      if (!poly::same_polynomial(poly::exact_gcd<poly::integer_gcd::subresultant>(scaled, scaled_v),
+                                 expected)) return 1;
       auto result = poly::pseudo_divide(dividend, divisor);
       if (!poly::same_polynomial(result.scale * dividend,
                                  result.quotient * divisor + result.remainder) ||

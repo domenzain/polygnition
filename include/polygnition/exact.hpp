@@ -1,5 +1,6 @@
 #pragma once
 #include "polygnition/arithmetic.hpp"
+#include "polygnition/detail/binary_power.hpp"
 
 #include <cstdint>
 #include <limits>
@@ -131,7 +132,10 @@ constexpr auto reduce(P const &u, Q const &v) {
 template <class P> constexpr auto content(P const &p) {
   using T = typename P::value_type;
   std::make_unsigned_t<T> g{};
-  for (T c : p) g = std::gcd(g, magnitude(c));
+  for (T c : p) {
+    g = std::gcd(g, magnitude(c));
+    if (g == 1) break;
+  }
   return g;
 }
 
@@ -142,6 +146,7 @@ template <class P> constexpr P normalize(P p, bool positive_leading = true) {
   if constexpr (std::signed_integral<T>) {
     auto g = content(p);
     bool flip = positive_leading && p.coeff(n) < 0;
+    if (g == 1 && !flip) return p;
     for (auto &x : p)
       x = from_magnitude<T>(magnitude(x) / g, (x < 0) != flip);
   } else {
@@ -159,22 +164,62 @@ template <class P, class Q> requires exact_detail::same_domain<P, Q>
   return exact_detail::reduce<exact_detail::division::pseudo, true>(u, v);
 }
 
+enum class integer_gcd { primitive, subresultant };
+
+namespace exact_detail {
+template <std::signed_integral T> constexpr T power(T base, int exponent) {
+  return detail::binary_power(T{1}, base, exponent, product<T>);
+}
+
+// TAOCP 4.6.1, Algorithm C, pp. 428–429. Known powers of preceding
+// leading coefficients replace the coefficient GCD after each remainder.
+template <class P> constexpr P subresultant(P u, P v) {
+  using T = typename P::value_type;
+  if (effective_degree(u) < effective_degree(v)) std::swap(u, v);
+  T g{1}, h{1};
+  while (effective_degree(v) >= 0) {
+    int delta = effective_degree(u) - effective_degree(v);
+    auto r = reduce<division::pseudo, false>(u, v);
+    auto degree = effective_degree(r);
+    if (degree < 0) return normalize(v);
+    if (degree == 0) {
+      r[P::degree] = T{1};
+      return r;
+    }
+    T scale = product(g, power(h, delta));
+    if (scale != T{1})
+      for (auto &c : r) c = quotient(c, scale);
+    u = v;
+    v = r;
+    g = u.coeff(effective_degree(u));
+    if (delta == 1) h = g;
+    if (delta > 1) h = quotient(power(g, delta), power(h, delta - 1));
+  }
+  return u;
+}
+} // namespace exact_detail
+
 // TAOCP 4.6.1, pp. 424–427. Field GCDs are monic. Integer GCDs carry
 // the GCD of the input contents and have positive leading coefficient.
-template <class P, class Q>
+template <integer_gcd Method = integer_gcd::primitive, class P, class Q>
   requires exact_detail::same_domain<P, Q> &&
-           exact_detail::gcd_coefficient<typename P::value_type>
+           exact_detail::gcd_coefficient<typename P::value_type> &&
+           (Method == integer_gcd::primitive || std::signed_integral<typename P::value_type>)
 [[nodiscard]] constexpr auto exact_gcd(P const &a, Q const &b) {
   using namespace exact_detail;
   using T = typename P::value_type;
   constexpr int capacity = std::max(P::degree, Q::degree);
   auto u = normalize(buffer<capacity>(a));
   auto v = normalize(buffer<capacity>(b));
-  while (effective_degree(v) >= 0) {
-    constexpr auto mode = std::signed_integral<T> ? division::pseudo : division::ordinary;
-    auto r = reduce<mode, false>(u, v);
-    u = v;
-    v = normalize(r);
+  if constexpr (Method == integer_gcd::subresultant) {
+    u = subresultant(u, v);
+  } else {
+    while (effective_degree(v) >= 0) {
+      constexpr auto mode = std::signed_integral<T> ? division::pseudo : division::ordinary;
+      auto r = reduce<mode, false>(u, v);
+      u = v;
+      v = normalize(r);
+    }
   }
   if constexpr (std::signed_integral<T>) {
     auto g = std::gcd(content(a), content(b));
@@ -190,7 +235,7 @@ namespace exact_detail {
 template <class P> constexpr P derivative(P const &p) {
   using T = typename P::value_type;
   P out{};
-  for (int i = 1; i <= effective_degree(p); ++i) {
+  for (int i = 1, n = effective_degree(p); i <= n; ++i) {
     if (p.coeff(i) == T{}) continue;
     if constexpr (std::signed_integral<T>) {
       if (!std::in_range<T>(i)) throw std::overflow_error("derivative degree overflow");
@@ -213,6 +258,7 @@ template <class P> struct factorization_result {
     P polynomial{};
     int multiplicity{};
   };
+  // Signed content over Z, leading coefficient over a field.
   typename P::value_type scalar{1};
   std::array<factor, P::degree> factors{};
   std::size_t size{};
