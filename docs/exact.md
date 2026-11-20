@@ -38,3 +38,18 @@ Built-in signed coefficient operations check products, sums, differences and exa
 For a primitive input of degree `n`, Kronecker tries factor degrees `d = 1,...,floor(n/2)`. For each degree, it interpolates possible factors from signed divisors of `f(0),...,f(d-1)` and a positive divisor of its leading coefficient. If a sample vanishes, it immediately produces a linear factor. Otherwise the candidate count at degree `d` is bounded by `2^d * tau(abs(lc(f))) * product(tau(abs(f(i))), i=0..d-1)`, where `tau` counts positive divisors. Trial enumeration visits integers through the square root of each sampled magnitude. The search can be expensive at small degrees when sampled values have many divisors.
 
 The modular path first checks that the prime preserves the degree and squarefreeness of the primitive part. A good prime lets it lift each irreducible factor modulo increasing prime powers until centered residues determine all possible integer factors. It tries subsets of the lifted factors and certifies each accepted factor by exact polynomial division. With `r` modular factors the subset search can take exponential time in `r`. A prime that destroys the leading term or merges factors, or a reconstruction modulus beyond the workspace, selects Kronecker's search. The first factor in Kronecker's ascending-degree search is irreducible. Repeated exact division recovers its multiplicity directly, including when every prime image has a repeated factor.
+
+## Measurements
+
+The `exact_algebra_probe` target times an entire operation including coefficient normalization and factor recovery. Build it with `-DBENCHMARK=ON`. The following medians are from five runs on x86-64 macOS with `-O3 -march=native`.
+
+| Workload | GCC 15.2 | LLVM Clang 24 |
+| --- | ---: | ---: |
+| Primitive GCD, degrees 6 and 5 | 0.95 µs | 1.05 µs |
+| Subresultant GCD, same inputs | 0.82 µs | 0.91 µs |
+| Primitive GCD, Knuth's degrees 8 and 6 | 1.56 µs | 1.42 µs |
+| Subresultant GCD, same inputs | 1.48 µs | 1.48 µs |
+| Kronecker, two cascaded filter sections | 182.70 µs | 194.66 µs |
+| Hensel modulo 5, same inputs | 12.58 µs | 9.76 µs |
+
+The filter sweep varies 21 pairs of damped second-order sections with nonmonic denominators. Its two integer factors have negative discriminants and are independently known to be irreducible. The subresultant GCD led on both compilers in the degree-(6,5) sweep. The timing difference on Knuth's inputs was smaller and changed sign between compilers. Primitive PRS remains the default, and callers can select the subresultant method explicitly.
