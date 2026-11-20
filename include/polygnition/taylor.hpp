@@ -2,6 +2,8 @@
 #include "polygnition/arithmetic.hpp"
 #include <algorithm>
 #include <concepts>
+#include <cstdint>
+#include <limits>
 #include <ranges>
 #include <tuple>
 #include <type_traits>
@@ -75,25 +77,112 @@ concept taylor_polynomial = detail::taylor_series_operand<T>;
 namespace detail {
 template <typename T>
 concept series_division_coefficient =
-    field_coefficient<T> &&
+    (field_coefficient<T> || (std::integral<T> && !std::same_as<T, bool>)) &&
     ring_ops<T> && (is_lanes_v<T> || std::equality_comparable<T>) &&
     requires(T a, T b) {
       { a / b } -> std::convertible_to<T>;
     };
 
+// Keep the sign separate so the positive residual -min(T) can be divided by
+// -1. Check each operation even on platforms without double-width integers.
+template <typename T> struct signed_series_residual {
+#ifdef __SIZEOF_INT128__
+  using word = __uint128_t;
+#else
+  using word = std::uintmax_t;
+#endif
+  static constexpr word magnitude_of(T v) {
+    return v < 0 ? word{0} - static_cast<word>(v) : static_cast<word>(v);
+  }
+  word magnitude;
+  bool negative;
+  constexpr signed_series_residual(T v = {})
+      : magnitude(magnitude_of(v)), negative(v < 0) {}
+
+  constexpr void subtract_product(T a, T b) {
+    word const x = magnitude_of(a), y = magnitude_of(b);
+    constexpr auto limit = std::numeric_limits<word>::max();
+    if constexpr (std::numeric_limits<word>::digits <=
+                  2 * std::numeric_limits<T>::digits) {
+      if (x != 0 && y > limit / x)
+        throw std::overflow_error{
+            "signed Taylor residual exceeds accumulator range"};
+    }
+    word const term = x * y;
+    if (negative != ((a < 0) != (b < 0))) {
+      if (term > limit - magnitude)
+        throw std::overflow_error{
+            "signed Taylor residual exceeds accumulator range"};
+      magnitude += term;
+    } else if (term > magnitude) {
+      magnitude = term - magnitude;
+      negative = !negative;
+    } else {
+      magnitude -= term;
+    }
+  }
+  constexpr auto divided_by(T unit) const -> T {
+    bool const negate = negative != (unit < 0);
+    if (magnitude > static_cast<word>(std::numeric_limits<T>::max()) + negate)
+      throw std::overflow_error{"signed Taylor quotient is unrepresentable"};
+    return static_cast<T>(negate ? word{0} - magnitude : magnitude);
+  }
+};
+
+template <typename T>
+using series_residual_t =
+    std::conditional_t<std::signed_integral<T>, signed_series_residual<T>, T>;
+
 template <series_division_coefficient T>
 constexpr auto series_division_by(T constant) {
-  if constexpr (is_lanes_v<T>) {
-    for (std::size_t i = 0; i < T::size(); ++i)
-      if (constant[i] == 0)
-        throw std::domain_error{
-            "Taylor division requires a nonzero constant in every lane"};
-  } else if (constant == T{}) {
-    throw std::domain_error{"Taylor division requires a nonzero constant"};
+  if constexpr (std::unsigned_integral<T>) {
+    if ((constant & 1u) == 0)
+      throw std::domain_error{
+          "unsigned Taylor division requires an odd constant"};
+    // Newton iteration doubles the correct low bits of the modular inverse.
+    // Work unsigned even when T would normally promote to signed int.
+    using W = std::make_unsigned_t<decltype(+constant)>;
+    W inverse = 1;
+    for (int bits = 1; bits < std::numeric_limits<T>::digits; bits *= 2)
+      inverse *= W{2} - static_cast<W>(constant) * inverse;
+    return [inverse](T value) {
+      return static_cast<T>(static_cast<W>(value) * inverse);
+    };
+  } else if constexpr (std::signed_integral<T>) {
+    if (constant != T{1} && constant != T{-1})
+      throw std::domain_error{
+          "signed Taylor division requires a constant of +1 or -1"};
+    return [constant](signed_series_residual<T> value) {
+      return value.divided_by(constant);
+    };
+  } else {
+    if constexpr (is_lanes_v<T>) {
+      for (std::size_t i = 0; i < T::size(); ++i)
+        if (constant[i] == 0)
+          throw std::domain_error{
+              "Taylor division requires a nonzero constant in every lane"};
+    } else if (constant == T{}) {
+      throw std::domain_error{"Taylor division requires a nonzero constant"};
+    }
+    return [constant](T const &value) -> T { return value / constant; };
   }
-  return [constant](T const &value) -> T { return value / constant; };
 }
 
+template <typename T>
+constexpr auto subtract_series_product(series_residual_t<T> residual,
+                                       T const &a, T const &b)
+    -> series_residual_t<T> {
+  if constexpr (std::signed_integral<T>) {
+    residual.subtract_product(a, b);
+    return residual;
+  } else if constexpr (std::unsigned_integral<T>) {
+    using W = std::make_unsigned_t<decltype(+a)>;
+    return static_cast<T>(static_cast<W>(residual) -
+                          static_cast<W>(a) * static_cast<W>(b));
+  } else {
+    return residual - a * b;
+  }
+}
 // The stored coefficients of a polynomial are complete. A Taylor prefix only
 // determines its own order, regardless of the values in its leading slots.
 template <typename P, int Order>
@@ -119,10 +208,12 @@ template <int Order, typename A, typename B>
   taylor_series<R, Order> quotient{};
   auto const &source = detail::as_graded(numerator);
   for (int k = 0; k <= Order; ++k) {
-    R remainder = detail::graded_coefficient_as<R>(source, k);
+    detail::series_residual_t<R> remainder =
+        detail::graded_coefficient_as<R>(source, k);
     for (int j = 1; j <= std::min(k, detail::graded_operand_degree<B>()); ++j)
-      remainder = remainder - quotient.coeff(k - j) *
-                   detail::lift_coefficient<R>(denominator.coeff(j));
+      remainder = detail::subtract_series_product(
+          remainder, quotient.coeff(k - j),
+          detail::lift_coefficient<R>(denominator.coeff(j)));
     quotient[detail::coefficient_storage_index(Order, k)] = divide(remainder);
   }
   return quotient;

@@ -20,7 +20,9 @@ recurrence in Knuth §4.7, p.525, eq.3 uses at most one product per tap here,
 or two for a two-pole filter. For measured Taylor prefixes, ordinary division
 limits the output to the shorter known order. A scalar numerator, including
 one for a reciprocal, can use the denominator's full order. The denominator
-constant must be a unit. For real and complex fields it must be nonzero.
+constant must be a unit. For real and complex fields it must be nonzero, for
+signed integers it must be ±1, and for an unsigned word it must be odd.
+Unsigned arithmetic then takes place modulo the word size's power of two.
 
 GCC 14 and experimental GCC 15.0 use an initialized empty member to work around
 a compiler crash when reading a zero-initialized Taylor series in a constant
