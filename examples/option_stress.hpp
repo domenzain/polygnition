@@ -103,9 +103,10 @@ static_assert(chebyshev<3>() == poly::literal<4, 0, -3, 0>());
 template <int N> consteval auto basis() {
   return []<std::size_t... I>(std::index_sequence<I...>) {
     return std::array{([] {
+      constexpr auto mode = chebyshev<int(I)>();
       poly::polynomial_t<long double, N> p{};
       for (int d = 0; d <= int(I); ++d)
-        p[N - d] = chebyshev<int(I)>().coeff(d);
+        p[N - d] = mode.coeff(d);
       return p;
     }())...};
   }(std::make_index_sequence<N + 1>{});
