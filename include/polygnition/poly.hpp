@@ -186,9 +186,21 @@ struct error_bound_t {
 
 inline constexpr error_bound_t error_bound{};
 
+namespace detail {
+// GCC PR 120577 mishandles omitted aggregate subobjects in constant expressions.
+// An additional user-provided constructor takes its constexpr evaluator off that
+// path. The default constructor remains trivial and the unused overload is private.
+template <typename Tag> struct evaluation_base {
+  evaluation_base() = default;
+
+private:
+  explicit evaluation_base(int);
+};
+} // namespace detail
+
 // A distinct empty base per tag preserves dense layout for nested polynomials.
 // The explicit object parameter supplies the actual evaluation subject.
-template <typename Tag> struct evaluatable_interface {
+template <typename Tag> struct evaluatable_interface : detail::evaluation_base<Tag> {
   template <target::profile Profile = target::configured, typename Self,
             typename... Vars>
     requires evaluatable<algorithm::tuned_t<Profile>, std::remove_cvref_t<Self>,

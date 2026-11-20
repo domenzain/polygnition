@@ -10,6 +10,27 @@ namespace poly = polygnition::polynomial;
 namespace dev = polygnition::dev;
 namespace ut = boost::ut;
 
+using dense_pair = poly::polynomial_t<double, 1>;
+using taylor_pair = poly::dual<double>;
+constexpr dense_pair explicit_bases{std::array<double, 2>{1., 2.}, {}};
+static_assert(taylor_pair{{{1., 2.}, {}}} == taylor_pair{1., 2.});
+static_assert(taylor_pair{{std::array<double, 2>{1., 2.}, {}}} == taylor_pair{explicit_bases});
+static_assert(taylor_pair{}.coeff(0) == 0);
+using callable_pair = poly::evaluatable_interface<dense_pair>;
+static_assert(std::is_aggregate_v<callable_pair>);
+struct converts_to_callable {
+  constexpr operator callable_pair() const noexcept { return {}; }
+};
+static_assert(taylor_pair{{{1., 2.}, converts_to_callable{}}} == taylor_pair{explicit_bases});
+static_assert(noexcept(dense_pair{std::array<double, 2>{}, callable_pair{}}));
+static_assert(std::is_standard_layout_v<taylor_pair>);
+static_assert(std::is_trivially_default_constructible_v<taylor_pair>);
+using nested_pair = poly::polynomial_t<dense_pair, 1>;
+static_assert(sizeof(nested_pair) == sizeof(std::array<dense_pair, 2>));
+template <auto> struct structural_value {};
+using structural_dual = structural_value<taylor_pair{1., 2.}>;
+static_assert(std::is_trivially_copyable_v<taylor_pair>);
+static_assert(sizeof(taylor_pair) == sizeof(dense_pair) && alignof(taylor_pair) == alignof(dense_pair));
 static_assert(std::is_aggregate_v<poly::taylor_series<double, 0>>);
 static_assert(poly::detail::polynomial_subject<poly::dual<double>>);
 static_assert(poly::detail::coefficient_polynomial_subject<poly::dual<double>>);
