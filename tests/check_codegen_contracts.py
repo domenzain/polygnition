@@ -21,21 +21,21 @@ def compiler_accepts(common: list[str], option: str, build_dir: Path) -> bool:
 
 
 def function_body(assembly: str, name: str) -> str:
-    labels = [name, f"_{name}"]
-    label_pattern = "|".join(re.escape(label) for label in labels)
-    start = re.search(rf"^({label_pattern}):[^\r\n]*$",
+    # GCC 16 quotes public symbol names in ELF assembly.
+    start = re.search(rf'^(?P<quote>"?)(?P<label>_?{re.escape(name)})(?P=quote):[^\r\n]*$',
                       assembly, re.MULTILINE)
     if start is None:
         raise AssertionError(f"missing function label: {name}")
-    label = start.group(1)
+    quote = start["quote"]
+    label = re.escape(start["label"])
     tail = assembly[start.end():]
     end_positions = []
     for pattern in [
-        rf"^\s*\.size\s+{re.escape(label)}\b",
+        rf"^\s*\.size\s+{quote}{label}{quote}\s*,",
         r"^\s*#+\s*-- End function\b",
         # GCC on Mach-O can put a separate cold exception handler before the
         # shared LFE marker. It is not part of the named entry's hot kernel.
-        rf"^{re.escape(label)}\.cold(?:\.[0-9]+)?:",
+        rf"^{quote}{label}\.cold(?:\.[0-9]+)?{quote}:",
         r"^LFE[0-9]+:",
     ]:
         end = re.search(pattern, tail, re.MULTILINE)
@@ -114,6 +114,10 @@ def check_function_body_parser():
     loop = loop_bodies(".L1:\n call hot_helper\n jne .L1\n ret\n call cold_handler\n")
     require(r"\bcall hot_helper\b", loop, "a call in the loop must remain visible")
     reject(r"\bcall cold_handler\b", loop, "exception cleanup follows the loop")
+
+    for end in ['.size "probe", .-"probe"', '"probe.cold":', '"probe.cold.1":']:
+        body = function_body(f'"probe":\n ret\n{end}\n call cold_handler\nLFE1:\n', "probe")
+        assert body.strip() == "ret"
 
     for label in ["probe", "_probe"]:
         for end in [f".size {label}, .-{label}", "# -- End function",
