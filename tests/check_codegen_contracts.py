@@ -74,6 +74,22 @@ def count_fma(text: str) -> int:
     return count(r"\bvfmadd\w*(?:sd|pd)\b", text)
 
 
+def double_fma_lanes(body: str) -> int:
+    lanes = {"xmm": 2, "ymm": 4, "zmm": 8}
+    total = 0
+    for line in body.splitlines():
+        instruction = line.split("#", 1)[0].split("//", 1)[0]
+        fma = re.match(r"\s*vfmadd(?:132|213|231)?(sd|pd)\s+(.*)", instruction)
+        if fma:
+            if fma[1] == "sd":
+                total += 1
+            else:
+                register = re.search(r"\b([xyz]mm)\d+\b", fma[2])
+                if register:
+                    total += lanes[register[1]]
+    return total
+
+
 def instruction_mnemonics(text: str) -> list[str]:
     mnemonics = []
     for line in text.splitlines():
@@ -87,6 +103,14 @@ def instruction_mnemonics(text: str) -> list[str]:
 
 
 def check_function_body_parser():
+    # Scalar and packed instructions in both Intel and AT&T syntax.
+    probe = ("vfmadd213sd xmm0, xmm1, xmm2 # ymm0\n"
+             "vfmadd231pd %xmm3, %xmm4, %xmm5\n"
+             "vfmadd132pd ymm6, ymm7, ymm8\n"
+             "vfmadd213pd %zmm1, %zmm2, %zmm3\n"
+             "# vfmadd213pd ymm9, ymm10, ymm11")
+    assert double_fma_lanes(probe) == 1 + 2 + 4 + 8
+
     loop = loop_bodies(".L1:\n call hot_helper\n jne .L1\n ret\n call cold_handler\n")
     require(r"\bcall hot_helper\b", loop, "a call in the loop must remain visible")
     reject(r"\bcall cold_handler\b", loop, "exception cleanup follows the loop")
@@ -213,7 +237,11 @@ def check(args, build_dir: Path):
     reject(r"\bsub\s+rsp\b|\brep\s+movs\w*\b|\bmemcpy\b|\bv?mov\w*\s+(?:xmmword|ymmword|qword|dword)?\s*ptr\s*\[(?:rsp|rbp)",
            static_bridge_degree20,
            "passing a static literal by value should not materialize coefficient storage")
-    if count_fma(automatic_degree48) < 20:
+    # Five residue chains span 49 coefficients: 44 steps, one of which
+    # simplifies to an addition because the leading coefficient is one.
+    if (count_fma(automatic_degree48) < 9 or
+            double_fma_lanes(automatic_degree48) < 43 or
+            count(r"\bvmul(?:sd|pd)\b", automatic_degree48) < 3):
         raise AssertionError(
             "automatic higher-degree real evaluation did not lower to Dorn FMA chains")
     reject(r"\b(call|j[a-z]+)\b", automatic_degree48,
