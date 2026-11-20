@@ -1,4 +1,4 @@
-#include <polygnition/factor.hpp>
+#include <polygnition/hensel.hpp>
 #include <limits>
 #include <bit>
 
@@ -93,8 +93,73 @@ static_assert(poly::same_polynomial(poly::exact_gcd<poly::integer_gcd::subresult
 constexpr auto narrow = poly::polynomial_t<signed char, 4>{6, 2, 5, 1, 1};
 static_assert(poly::factor_integer(narrow).size == 2);
 
+constexpr auto section1 = poly::literal<2, 1, 31>();
+constexpr auto section2 = poly::literal<3, 2, 41>();
+constexpr auto cascade = section1 * section2;
+constexpr auto lifted = poly::factor_integer_modular<5>(cascade);
+static_assert(lifted.size == 2 && lifted.scalar == 1);
+static_assert(poly::same_polynomial(lifted.factors[0].polynomial * lifted.factors[1].polynomial, cascade));
+static_assert(poly::factor_integer_modular<2>(cascade).size == 2); // bad leading coefficient
+static_assert(poly::factor_integer_modular<5>(poly::polynomial_t{1, 0, -25}).size == 2); // bad discriminant
+
+constexpr auto paired = poly::literal<1, 1, 5>() * poly::literal<1, 0, 1>();
+constexpr auto recombined = poly::factor_integer_modular<5>(paired);
+static_assert(recombined.size == 2 &&
+              poly::same_polynomial(recombined.factors[0].polynomial * recombined.factors[1].polynomial, paired));
+constexpr auto mixed = poly::factor_integer_modular<5>(section1 * section1 * section2 * poly::constant<-2>);
+static_assert(mixed.scalar == -2 && mixed.size == 2);
+static_assert((poly::same_polynomial(mixed.factors[0].polynomial, section1) &&
+               mixed.factors[0].multiplicity == 2 && mixed.factors[1].multiplicity == 1) ||
+              (poly::same_polynomial(mixed.factors[1].polynomial, section1) &&
+               mixed.factors[1].multiplicity == 2 && mixed.factors[0].multiplicity == 1));
+constexpr auto max_word = std::numeric_limits<std::uintmax_t>::max();
+static_assert(poly::exact_detail::times_mod(max_word - 1, max_word - 1, max_word) == 1);
+
+bool verify_filter_sections() {
+  for (int i = 0; i < 21; ++i) {
+    auto a = poly::polynomial_t<long long, 2>{2, 1, 31 + 5 * (i % 3)};
+    auto b = poly::polynomial_t<long long, 2>{3, 2, 41 + 5 * (i % 7)};
+    auto valid = [&](auto const &f) {
+      if (f.size != 2 || f.scalar != 1) return false;
+      auto const &x = f.factors[0], &y = f.factors[1];
+      return x.multiplicity == 1 && y.multiplicity == 1 &&
+             ((poly::same_polynomial(x.polynomial, a) && poly::same_polynomial(y.polynomial, b)) ||
+              (poly::same_polynomial(x.polynomial, b) && poly::same_polynomial(y.polynomial, a)));
+    };
+    if (!valid(poly::factor_integer_modular<5>(a * b)) || !valid(poly::factor_integer(a * b)))
+      return false;
+  }
+  return true;
+}
+
+constexpr auto large_prs_case = poly::literal<2LL, 1LL, 31LL>() * poly::literal<3LL, 2LL, 66LL>();
+
+// These squarefree quintics lose degree or pick up repeated factors modulo
+// the first prime. The direct signed-integer derivative GCD can overflow.
+bool handles_bad_squarefree_primes() {
+  using quintic = poly::polynomial_t<long long, 5>;
+  using small_factor = poly::polynomial_t<long long, 2>;
+  auto verify = [](quintic p, long long scalar, std::array<small_factor, 3> expected) {
+    for (auto const &r : {poly::factor_integer(p), poly::factor_integer_modular<3>(p),
+                          poly::factor_integer_modular<5>(p), poly::factor_integer_modular<7>(p)}) {
+      if (r.size != expected.size() || r.scalar != scalar) return false;
+      for (auto const &e : expected) {
+        if (std::none_of(r.factors.begin(), r.factors.begin() + r.size, [&](auto const &f) {
+              return f.multiplicity == 1 && poly::same_polynomial(f.polynomial, e);
+            })) return false;
+      }
+    }
+    return true;
+  };
+  // Each primitive quadratic below has negative discriminant.
+  return verify({-12, 44, -42, 52, 0, 18}, -2, {{{0, 1, -3}, {3, 1, 1}, {2, -2, 3}}}) &&
+         verify({-6, -11, -19, -1, -5, 6}, -1, {{{0, 2, -1}, {3, 1, 2}, {1, 2, 3}}});
+}
+
 int main() {
-  if (!verify_binary_factors()) return 1;
+  if (poly::factor_integer(large_prs_case).size != 2) return 1;
+
+  if (!handles_bad_squarefree_primes() || !verify_binary_factors() || !verify_filter_sections()) return 1;
   for (int a = -3; a <= 3; ++a) {
     for (int b = -3; b <= 3; ++b) {
       auto dividend = poly::polynomial_t{a, b, a + b};

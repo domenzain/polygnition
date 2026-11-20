@@ -71,6 +71,13 @@ polygnition_add_test(test_header_split
 )
 
 find_package(Python3 COMPONENTS Interpreter)
+if (Python3_Interpreter_FOUND AND Python3_VERSION VERSION_GREATER_EQUAL "3.9")
+  add_executable(exact_reference_driver exact_reference_driver.cpp)
+  target_link_libraries(exact_reference_driver PRIVATE polygnition::polygnition)
+  add_test(NAME test_exact_reference COMMAND ${Python3_EXECUTABLE}
+           ${CMAKE_CURRENT_SOURCE_DIR}/check_exact_algebra.py
+           $<TARGET_FILE:exact_reference_driver>)
+endif()
 if (Python3_Interpreter_FOUND)
   add_test(
     NAME test_batch_tuning_fit

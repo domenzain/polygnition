@@ -199,32 +199,38 @@ constexpr void split_integers(P f, factorization_result<P> &out) {
     out.factors[out.size++] = {f, 1};
 }
 
-} // namespace exact_detail
-
-// Complete low-degree factorization over Z by divisor enumeration.
-template <detail::extended_polynomial_operand P>
-  requires std::signed_integral<typename P::value_type>
-[[nodiscard]] constexpr auto factor_integer(P const &input) {
+template <class P, class Split>
+constexpr auto factor_integer_with(P const &input, Split split) {
   using T = typename P::value_type;
   constexpr int N = P::degree;
   polynomial_t<std::intmax_t, N> widened{};
   std::copy(input.begin(), input.end(), widened.begin());
   int n = effective_degree(widened);
   if (n < 0) throw std::domain_error("cannot factor the zero polynomial");
-  auto primitive = exact_detail::normalize(widened);
+  auto primitive = normalize(widened);
   factorization_result<decltype(widened)> full{};
-  if (n > 0) exact_detail::split_integers(primitive, full);
+  if (n > 0) split(primitive, full);
   factorization_result<polynomial_t<T, N>> out{};
   auto narrow = [](std::intmax_t c) -> T {
     if (!std::in_range<T>(c)) throw std::overflow_error("integer factor coefficient overflow");
     return static_cast<T>(c);
   };
-  out.scalar = narrow(exact_detail::quotient(widened.coeff(n), primitive.coeff(n)));
+  out.scalar = narrow(quotient(widened.coeff(n), primitive.coeff(n)));
   out.size = full.size;
   for (std::size_t i = 0; i < full.size; ++i) {
     out.factors[i].multiplicity = full.factors[i].multiplicity;
     std::ranges::transform(full.factors[i].polynomial, out.factors[i].polynomial.begin(), narrow);
   }
   return out;
+}
+} // namespace exact_detail
+
+// Complete low-degree factorization over Z by divisor enumeration.
+template <detail::extended_polynomial_operand P>
+  requires std::signed_integral<typename P::value_type>
+[[nodiscard]] constexpr auto factor_integer(P const &input) {
+  return exact_detail::factor_integer_with(input, [](auto const &f, auto &out) {
+    exact_detail::split_integers(f, out);
+  });
 }
 } // namespace polygnition::polynomial
