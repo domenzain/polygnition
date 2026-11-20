@@ -177,4 +177,62 @@ template <class P, class Q>
   }
   return u;
 }
+
+namespace exact_detail {
+template <class P> constexpr P derivative(P const &p) {
+  using T = typename P::value_type;
+  P out{};
+  for (int i = 1; i <= effective_degree(p); ++i) {
+    if (p.coeff(i) == T{}) continue;
+    if constexpr (std::signed_integral<T>) {
+      if (!std::in_range<T>(i)) throw std::overflow_error("derivative degree overflow");
+    }
+    out[P::degree - i + 1] = product(p.coeff(i), static_cast<T>(i));
+  }
+  return out;
+}
+
+template <class P> constexpr P exact_quotient(P const &a, P const &b) {
+  auto qr = reduce<division::ordinary, true>(a, b);
+  if (effective_degree(qr.remainder) >= 0)
+    throw std::domain_error("nonzero polynomial remainder");
+  return qr.quotient;
+}
+} // namespace exact_detail
+
+template <class P> struct factorization_result {
+  struct factor {
+    P polynomial{};
+    int multiplicity{};
+  };
+  typename P::value_type scalar{1};
+  std::array<factor, P::degree> factors{};
+  std::size_t size{};
+};
+
+// TAOCP 4.6.2 ex. 34. Each entry groups the factors of one multiplicity.
+// The zero polynomial has no finite factorization.
+template <detail::extended_polynomial_operand P>
+  requires exact_detail::gcd_coefficient<typename P::value_type>
+[[nodiscard]] constexpr auto squarefree_decompose(P const &input) {
+  using namespace exact_detail;
+  int n = effective_degree(input);
+  if (n < 0) throw std::domain_error("cannot factor the zero polynomial");
+  auto f = normalize(buffer<P::degree>(input));
+  factorization_result<decltype(f)> result{};
+  result.scalar = quotient(input.coeff(n), f.coeff(n));
+  auto common = exact_gcd(f, derivative(f));
+  auto w = exact_quotient(f, common);
+  for (int multiplicity = 1; effective_degree(w) > 0; ++multiplicity) {
+    auto y = exact_gcd(w, common);
+    auto factor = exact_quotient(w, y);
+    if (effective_degree(factor) > 0)
+      result.factors[result.size++] = {factor, multiplicity};
+    common = exact_quotient(common, y);
+    w = y;
+  }
+  if (effective_degree(common) > 0)
+    throw std::domain_error("positive characteristic requires inverse Frobenius");
+  return result;
+}
 } // namespace polygnition::polynomial

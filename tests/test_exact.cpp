@@ -15,6 +15,10 @@ constexpr auto zero = poly::polynomial_t{0};
 static_assert(poly::effective_degree(poly::exact_gcd(zero, zero)) == -1);
 static_assert(poly::same_polynomial(poly::exact_gcd(u, zero), u));
 
+constexpr auto repeated = poly::polynomial_t{1, -3, 0, 4}; // (x-2)^2(x+1)
+constexpr auto factors = poly::squarefree_decompose(repeated);
+static_assert(factors.scalar == 1 && factors.size == 2);
+static_assert(factors.factors[1].multiplicity == 2);
 int main() {
   for (int a = -3; a <= 3; ++a) {
     for (int b = -3; b <= 3; ++b) {
