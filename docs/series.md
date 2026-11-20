@@ -24,6 +24,40 @@ constant must be a unit. For real and complex fields it must be nonzero, for
 signed integers it must be ±1, and for an unsigned word it must be odd.
 Unsigned arithmetic then takes place modulo the word size's power of two.
 
+## Recover a physical signal from voltage
+
+Suppose a calibrated detector produces `v = 2s - s²/2` near its dark point.
+The zero constant locates that point, and the nonzero slope selects its local
+inverse. A fifth-order calibration can be prepared once for a stream of
+voltages. Its coefficients are normalized derivatives with respect to voltage.
+
+```cpp
+#include <polygnition/series.hpp>
+namespace p = polygnition::polynomial;
+
+constexpr p::taylor_series<double, 5> s{0, 0, 0, 0, 1, 0};
+constexpr auto voltage = 2.0*s - .5*s*s;
+constexpr auto calibrated_signal = p::revert_series(voltage);
+static_assert(calibrated_signal.coeff(1) == .5 && calibrated_signal.coeff(2) == 1./16.);
+static_assert(voltage(calibrated_signal) == s);
+auto estimate = calibrated_signal(.1);
+```
+
+Knuth’s Algorithm N (§4.7, pp.529–530) doubles the number of correct
+coefficients using substitution, differentiation and series division.
+This example also has an independent reference `v/(1+sqrt(1-v/2))`.
+The inverse series is local. Accuracy at a voltage of interest depends on
+both its distance from the dark point and the retained order.
+
+If the fraction transmitted through an optical path is `1-s`, its optical
+depth is `-series_log(1.0-s)`. Apply `series_exp(-depth)` to recover
+transmission, or `series_power(1.0-s, 0.5)` to predict transmission through
+half the original path. These fixed-order real recurrences follow §4.7, p.526,
+eq.9 and p.533, exercise 4. Exponential requires constant zero. Logarithm
+and real power require constant one. A positive nonunit transmission can be
+factored into its scalar baseline times a normalized series. Coefficient
+arithmetic uses the input floating type and the computed results must fit it.
+
 ## Jump ahead in a run-length constrained encoder
 
 The number of binary strings of length `n` that never contain two consecutive

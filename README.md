@@ -664,6 +664,13 @@ coefficients, stored high-to-low: `[a_N, ..., a_1, value]`, where
 `taylor_series`, preserving the series type through scalar operations and all
 explicit evaluation strategies.
 
+A Taylor quotient follows the smaller known order. For a finite transfer
+function, `series_quotient<Order>(numerator, denominator)` can produce any
+requested prefix. The opt-in `series.hpp` header adds normalized exp, log,
+real powers and compositional inversion. The [worked examples](docs/series.md)
+expand a filter impulse, invert a detector calibration, and use `modulo.hpp`
+to jump ahead in a linear recurrence.
+
 ## Add it to a CMake project
 
 ```cmake

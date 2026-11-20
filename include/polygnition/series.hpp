@@ -67,4 +67,41 @@ template <std::floating_point T, int Order>
         return exponent * fraction + (fraction - T{1});
       });
 }
+
+namespace detail {
+// If F(W)=z through degree Known, the Newton correction starts at Known+1.
+template <int Known, std::floating_point T, int Order>
+constexpr void extend_inverse(taylor_series<T, Order> const &input,
+                              taylor_series<T, Order> &inverse) {
+  constexpr int block = Known + std::min(Known + 1, Order - Known);
+  polynomial_t<T, block> forward{};
+  taylor_series<T, block> estimate{};
+  std::copy_n(input.end() - (block + 1), block + 1, forward.begin());
+  std::copy_n(inverse.end() - (block + 1), block + 1, estimate.begin());
+  auto residual = -evaluate(horner, forward, estimate);
+  // The exact lower coefficients of z-F(W) vanish. Keep any rounding in
+  // these solved equations from feeding back into the new coefficients.
+  std::fill_n(residual.end() - (Known + 1), Known + 1, T{0});
+  auto const correction =
+      residual / evaluate(horner, differentiate(forward), estimate);
+  std::copy_n(correction.begin(), block - Known, inverse.end() - (block + 1));
+  if constexpr (block < Order)
+    extend_inverse<block>(input, inverse);
+}
+} // namespace detail
+
+// Local compositional inverse W with V(W(z)) = z (TAOCP 4.7, Algorithm N).
+template <std::floating_point T, int Order>
+  requires(Order >= 1)
+[[nodiscard]] constexpr auto revert_series(taylor_series<T, Order> const &v) {
+  auto const slope = v.template coeff<1>();
+  if (v.template coeff<0>() != T{0} || slope == T{0} || !std::isfinite(slope))
+    throw std::domain_error(
+        "revert_series requires zero constant and finite nonzero slope");
+  taylor_series<T, Order> inverse{};
+  inverse.template coeff<1>() = T{1} / slope;
+  if constexpr (Order > 1)
+    detail::extend_inverse<1>(v, inverse);
+  return inverse;
+}
 } // namespace polygnition::polynomial
