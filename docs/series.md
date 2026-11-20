@@ -82,3 +82,20 @@ multiplication, as in §4.6.3, exercise 26 and its answer on p.695. Binary
 powering in an approximate floating quotient ring can accumulate roundoff.
 For signed machine integers, the intermediate product and reduction coefficients
 must be representable. Use an unsigned coefficient for arithmetic modulo a word.
+
+## Reproduce the comparisons
+
+```shell
+cmake -S . -B build-bench -G Ninja -DBENCHMARK=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build-bench --target series_residue_probe
+./build-bench/benchmark/series_residue_probe
+```
+
+The probe checks 13 filter taps against analytic partial fractions, compares
+discounted finite sums to the independent recurrence, and measures the
+truncation against the infinite transfer function. It checks the sensor’s
+series against the quadratic solution and validates encoder weights against
+integer stepping and independent fast doubling at trillion-sample horizons.
+Pass `--check-only` to run the numerical checks alone. Timing rows report the
+median, minimum and maximum nanoseconds per operation over seven repetitions,
+with setup and repeated evaluation measured separately.
